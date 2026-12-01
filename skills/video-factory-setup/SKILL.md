@@ -15,9 +15,9 @@ description: Install, configure, resume, inspect and repair a self-hosted Video 
 ## 开始前
 
 0. 从安装页面或首次对话进入时，先读 [首次进入与获取发行版](references/start.md)。向用户提供首次部署、新增项目、续接、检查修复四种入口。**首次部署先运行或照着 `scripts/choose_install_path.py` 的三个问题询问**：打算不装 n8n 直接用本机常驻引擎还是使用/接入 n8n、飞书应用/Base 是否已有、产品执行服务打算放在哪里。该脚本只读识别环境，不安装软件、不收密钥、不扫远端。已有 n8n 时保留原实例与凭据，不建第二套 n8n；不会搭 n8n 且在 macOS / Linux 上时直接引导无 n8n 本机常驻路线。安装结束或暂停均按 [交接模板](references/handoff.md) 报告。
-   - 若用户只想做**零密钥本地假模型演练**（不连飞书、不调真实模型），使用 `scripts/install_local_kernel.py --mode fake-only --root <全新目录>`（详见仓库 `docs/product/LOCAL_FAKE_INSTALL.md`）；假模型目录绝不能转换成真实业务项目。
+   - 若用户只想做**零密钥本地假模型演练**（不连飞书、不调真实模型），使用 `scripts/install_local_kernel.py --mode fake-only --root <全新目录>`（详见仓库 `docs/product/LOCAL_FAKE_INSTALL.md`）；注意单装 `skills/video-factory-setup/` 目录不含安装脚本本身，需从公开 `v0.3.0` 固定归档（推荐）或仓库根目录 `scripts/install_local_kernel.py` 获取；假模型目录绝不能转换成真实业务项目。
 1. 读取 [操作流程](references/operations.md) 或 [本机无 n8n 常驻指南](references/local-business.md)，定位请求属于安装、续接、增量改配置、新项目、检查还是恢复。沿用当前会话已授权对象；目标不明时先做只读核对，不猜测目录或主机。
-2. 先读 [平台与模型矩阵](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/PLATFORMS_AND_MODELS.md)，明确告知所选路线的系统要求与模型范围：**v0.3 无 n8n 本机常驻**要求 macOS 或 Linux 与 Python 3.11+（Windows 原生暂不支持，Windows 本机请走便携 n8n）；**已有 / 便携 n8n**按 [现有 n8n 路线](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/EXISTING_N8N_INTEGRATION.md) 只读预检 API 与飞书；**Ubuntu 完整栈**要求 Ubuntu 24.04 x86_64、Python 3.12 + venv、root、本地 Docker/Compose，并核对可信 SSH 主机指纹。
+2. 先读 [平台与模型矩阵](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/PLATFORMS_AND_MODELS.md)，明确告知所选路线的系统要求与模型范围：**v0.3 无 n8n 本机常驻**要求 macOS、Linux 或 Windows WSL2 与 Python 3.11+（Windows 原生 CMD/PowerShell 暂不支持运行 `install_local_kernel.py`，会以退出码 `2` 终止；Windows 原生同事可直接安装本 Skill 并通过 Node.js 22+ 远程连接团队受控 MCP 排障，或在本机走便携 n8n）；**已有 / 便携 n8n**按 [现有 n8n 路线](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/EXISTING_N8N_INTEGRATION.md) 只读预检 API 与飞书；**Ubuntu 完整栈**要求 Ubuntu 24.04 x86_64、Python 3.12 + venv、root、本地 Docker/Compose，并核对可信 SSH 主机指纹。
 3. 核对固定版本、来源提交、归档 SHA256 与清单 SHA256（或 v0.3 候选 wheel 的 SHA256），先校验再执行。校验值须来自可信交付记录；v0.3.0 固定归档包含 `scripts/install_local_kernel.py` 和核心 wheel。a41 等旧固定包缺少该入口时，请引导获取带安装器的经核验版本。
 4. 只使用对应安装目录生成的启动器或 CLI 绝对路径。不要把 `isolated/vf` 或旧 canary 当作客户安装器；不建中央客户库、不自动启动旧 ECS、不另租服务器。
 

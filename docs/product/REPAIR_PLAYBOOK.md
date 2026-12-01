@@ -17,7 +17,7 @@
 
 ### 本机挂接要点
 
-1. **前置条件**：本机安装 Node.js 22+（用于运行标准 stdio MCP 客户端）；所需连接参数仅保存在本机 `0600` 私有配置中，严禁贴入聊天记录、公共 Issue 或 Git。
+1. **前置条件**：本机安装 Node.js 22+（用于运行标准 stdio MCP 客户端；**macOS、Linux 与 Windows 原生均可直接远程排障，无需在本机安装 Video Factory 引擎**）；所需连接参数仅保存在本机 `0600` 私有配置中，严禁贴入聊天记录、公共 Issue 或 Git。
 2. **客户端登记**：在 Codex / Claude / Cursor 的 MCP 配置中登记团队交付的 `employee-mcp`（真实业务）或 `project-mcp`（项目/演练）启动入口，并加载 `video-factory-setup` Skill（保留完整的 `SKILL.md` 与 `references/` 目录）。
 3. **本人授权与只读自检**：通过 `employee-mcp` 完成本人飞书设备授权后，先调用 `capabilities`、`daily_triage` 或 `project_stats` 验证项目范围与只读连通性，再开始定位具体任务。
 4. **版本核对**：`inspect_task_logs`、`inspect_workflow_health`、`inspect_n8n_workflow`、`propose_n8n_patch` 属于 v0.3/M6 工作台与 Agent 诊断能力；旧固定包（如 a41）未内置这些接口时，按对应版本的只读命令核查，不虚构未上线能力。
@@ -37,7 +37,7 @@
 
 | 分流类型 | 适用条件 | 标准处理动作 | 禁止事项 |
 | --- | --- | --- | --- |
-| **任务重试（受控重排）** | 明确 `failed`，且日志证实无远端供应商回执、无未知扣费 | 通过 `repair_and_schedule` 生成 4 行透明预览卡（诊断、保留失败 v1 → 新建 v2、费用与硬预算校验、锁定 `expected_version`），确认后入队并跟踪异步完成状态 | 未确认直接入队；突破项目硬预算；删除或覆盖失败旧版本 |
+| **任务重试（受控重排）** | 明确 `failed`，且日志证实无远端供应商回执、无未知扣费（例如脚本提交前中断 `SCRIPT_INTERRUPTED_BEFORE_SUBMISSION`） | 通过 `repair_and_schedule` 生成 4 行透明预览卡（诊断、保留失败 v1 → 新建 v2、费用与硬预算校验、锁定 `expected_version`），确认后入队并跟踪异步完成状态 | 未确认直接入队；突破项目硬预算；删除或覆盖失败旧版本 |
 | **脚本预审 / 自然语言改稿** | 任务待审核或需按要求修改脚本 | 先用 `review_or_edit_script`（`ai_prereview` 规则预审，¥0），再用 `edit_preview` / `edit_generate_preview` 审阅 Diff 与费用说明，确认后保存新版本并核对飞书回写（`synced` / `reconciliation_required`） | 以规则预审替代人工审核；把脚本通过自动等同于视频付费批准 |
 | **飞书 `1254002` 对账** | 影子副本或飞书回写返回 `1254002` 或写入结果未决 | **先确认调度已停机**，由管理员使用安装环境 Python 执行 `python -m video_factory.shadow_copy_recovery inspect` 只读核对冻结票据与远端状态（`matches_pending` / `matches_prior` / `neither`），再按 `resolve` 收口 | 清空写入意图、盲目重发远端写入，或把 `1254002` 误判为远端未提交 |
 | **n8n 节点受控补丁** | n8n 工作流中允许字段配置错误（如分钟调度参数、便签、节点说明） | 调用 `propose_n8n_patch` 生成字段级 Diff 与结构校验；员工仅可确认创建**停用预览副本**；管理员复核后执行停用状态下安全保存、回读校验与回滚 | 修改凭据/连接/命令/敏感代码字段；员工直接写回或激活生产工作流 |

@@ -1,10 +1,10 @@
 # 无 n8n 本地安装候选
 
-本路线用于 macOS/Linux 隔离试用，Python 3.11+ 即可开始。不安装 n8n、Docker、Node.js 或数据库服务；使用独立 Python 环境、SQLite 和现有内置调度器。v0.3.0 固定归档内含安装器。使用归档时，先核对整包 SHA-256，再在解压目录执行下文命令，并附上 `--manifest-sha256` 与可信发行记录中的清单摘要。
+本路线用于 macOS、Linux 或 Windows WSL2 隔离试用，Python 3.11+ 即可开始（Windows 原生 CMD/PowerShell 暂不支持运行 `install_local_kernel.py`，平台检查会以退出码 `2` 终止；Windows 原生用户请在 WSL2 中运行，或通过 Node.js 22+ 远程连接团队受控 MCP）。不安装 n8n、Docker、Node.js 或数据库服务；使用独立 Python 环境、SQLite 和现有内置调度器。v0.3.0 固定归档内含安装器。使用归档时，先核对整包 SHA-256，再在解压目录执行下文命令，并附上 `--manifest-sha256` 与可信发行记录中的清单摘要。
 
 ## 安装与启动
 
-先取得包含本文件的已核对源码候选，在仓库根目录运行一次：
+先下载已核验的 `v0.3.0` 固定归档（或取得包含本文件的已核对源码候选；仅单独复制 `skills/video-factory-setup/` 目录不含该安装脚本），在归档解压目录或仓库根目录运行一次（安装目标须为无符号链接的新目录，macOS 请避免使用 `/tmp`）：
 
 ```sh
 python3 scripts/install_local_kernel.py --root "$HOME/VideoFactory-Trial"
@@ -28,7 +28,7 @@ python3 scripts/install_local_kernel.py --root "$HOME/VideoFactory-Trial"
 "$HOME/VideoFactory-Trial/vf-local" review --task trial_001 --expected-revision 2 --request-id review-2 --decision accept
 ```
 
-每次 `plan` 后先用 `status` 确认调度器已生成对应版本、状态为 `awaiting_script_review`，再审核。旧版本、重复排队、相同请求号不同内容会拒绝。相同请求号重放不重复生成；修订引用原审核意见，版本与审核记录保留，重启后仍可读取。`accept` 后状态为 `ready`，代表脚本通过；本候选不启动视频生成，不能当作已生成成片或已投产。
+每次 `plan` 仅回报任务入队结果与 `real_model_calls`，需先启动本地引擎并通过 `status` 核对 `production_writes` 及调度器已生成对应版本（状态为 `awaiting_script_review`），再审核。旧版本、重复排队、相同请求号不同内容会拒绝。相同请求号重放不重复生成；修订引用原审核意见，版本与审核记录保留，重启后仍可读取。`accept` 后状态为 `ready`，代表脚本通过；本候选不启动视频生成，不能当作已生成成片或已投产。
 
 本机操作者持有操作系统目录权限，这条 CLI 是安装者/测试者入口，并非员工权限隔离接口。工作台/MCP 的同事修复权限仍由另一套已绑定身份的服务端能力控制，不能将 `owner.password`、整个目录或管理 CLI 交给员工 Agent 来冒充受限权限。私有 owner 密码及只读 Agent token 自动写入 0600 文件，不打印到对话或日志。
 
