@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source-candidate local installer. Private venv + real SQLite kernel; no n8n.
+"""Local installer for a verified release archive or source checkout. Private venv + real SQLite kernel; no n8n.
 
 Existing directories are never adopted or overwritten. Failed installations stay
 available for inspection; no recursive deletion or changes to system services.
@@ -8,11 +8,43 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import sys
 import venv
+
+
+RELEASE_VERSION = r'(?:(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)|0\.1\.0a[0-9]+)'
+
+
+def bundle_digest(path, bundle):
+    info = path.lstat()
+    if (path.resolve() != path or not path.is_relative_to(bundle)
+            or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise ValueError('RELEASE_FILE_UNSAFE')
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def verified_bundle_wheel(bundle, expected):
+    manifest_path = bundle / 'manifest.json'
+    if not expected or not re.fullmatch(r'[a-f0-9]{64}', expected):
+        raise ValueError('MANIFEST_SHA256_REQUIRED')
+    if bundle_digest(manifest_path, bundle) != expected:
+        raise ValueError('MANIFEST_HASH_MISMATCH')
+    manifest = json.loads(manifest_path.read_bytes())
+    version = manifest['version']
+    if manifest['schema'] != 1 or not re.fullmatch(RELEASE_VERSION, version):
+        raise ValueError('RELEASE_MANIFEST_INVALID')
+    files = manifest['files']
+    wheel = f'wheels/video_factory_core-{version}-py3-none-any.whl'
+    for name in ('scripts/install_local_kernel.py', wheel):
+        if bundle_digest(bundle / name, bundle) != files.get(name):
+            raise ValueError('RELEASE_FILE_HASH_MISMATCH: ' + name)
+    return bundle / wheel
 
 
 def main():
@@ -22,9 +54,9 @@ def main():
     p.add_argument('--mode', choices=('fake-only', 'business'), default='fake-only',
                    help='business installs the terminal setup launcher without a fake ledger')
     p.add_argument('--package', type=Path, help='已核对的本地 wheel；默认使用当前源码包')
+    p.add_argument('--manifest-sha256', help='Release 归档必填；可信 release.json 中的 manifest_sha256')
     p.add_argument('--wheelhouse', type=Path, help='可选完整离线依赖目录')
     args = p.parse_args()
-    import re
     if sys.version_info < (3, 11) or sys.platform not in ('linux', 'darwin'):
         p.error('需要 macOS/Linux 和 Python 3.11 或更新版本')
     if not re.fullmatch('[A-Za-z0-9_-]{1,96}', args.project): p.error('项目标识只能包含字母、数字、短横线和下划线')
@@ -32,8 +64,18 @@ def main():
     if not root.is_absolute() or root.resolve() != root or not root.parent.is_dir():
         p.error('需要无符号链接的绝对新目录，且父目录已存在')
     if root.exists() or root.is_symlink(): p.error('目录已存在，保留原内容；重新启动请使用原 vf-local')
-    package = args.package or Path(__file__).resolve().parents[1] / 'packages/video-factory-core'
-    package = package.resolve(strict=True)
+    bundle = Path(__file__).resolve().parents[1]
+    manifest = bundle / 'manifest.json'
+    archive = args.manifest_sha256 is not None or manifest.exists() or manifest.is_symlink()
+    if archive:
+        if args.package:
+            p.error('Release 归档只使用清单中的核心 wheel；请移除 --package')
+        try:
+            package = verified_bundle_wheel(bundle, args.manifest_sha256)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            p.error(str(exc))
+    else:
+        package = (args.package or bundle / 'packages/video-factory-core').resolve(strict=True)
     if args.package and (not package.is_file() or package.suffix != '.whl'): p.error('package 必须是本地 wheel')
     wheels = args.wheelhouse.resolve(strict=True) if args.wheelhouse else None
     if wheels and not wheels.is_dir(): p.error('wheelhouse 必须是目录')
@@ -61,7 +103,12 @@ def main():
         venv.EnvBuilder(with_pip=True, symlinks=True).create(root / 'environment')
         python = root / 'environment/bin/python'
         pip = [str(python), '-m', 'pip', '--disable-pip-version-check', 'install', '--no-input', '--no-compile']
-        if wheels: pip += ['--no-index', '--find-links', str(wheels)]
+        if wheels:
+            pip += ['--no-index', '--find-links', str(wheels)]
+        if archive:
+            pip += ['--only-binary=:all:']
+            if not wheels:
+                pip += ['--index-url', 'https://pypi.org/simple']
         subprocess.run(pip + [str(package)], env=env, check=True)
         cli = root / 'environment/bin/vfctl'
         if args.mode == 'business':

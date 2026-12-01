@@ -46,7 +46,7 @@ def verify(bundle, expected):
     require(re.fullmatch(r'[a-f0-9]{64}', expected) and digest(raw) == expected, 'MANIFEST_HASH_MISMATCH')
     manifest = json.loads(raw)
     require(manifest['schema'] == 1 and manifest['target'] == 'linux-x86_64-cpython312', 'RELEASE_TARGET_UNSUPPORTED')
-    require(re.fullmatch(r'0\.1\.0a[0-9]+', manifest['version']), 'RELEASE_VERSION_INVALID')
+    require(re.fullmatch(r'(?:(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)|0\.1\.0a[0-9]+)', manifest['version']), 'RELEASE_VERSION_INVALID')
     require(re.fullmatch(r'[a-f0-9]{40}', manifest['source_commit']), 'RELEASE_SOURCE_INVALID')
     files = manifest['files']
     require(isinstance(files, dict) and 5 <= len(files) <= 150, 'RELEASE_FILES_INVALID')

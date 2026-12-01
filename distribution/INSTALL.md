@@ -2,9 +2,22 @@
 
 本包交付固定版本 CLI、依赖下载清单、哈希锁、Skill 和操作手册。使用官网或 GitHub 固定发行取得可信版本与摘要；源码目录不代替固定下载包。包不包含 Docker 引擎或服务镜像，也不代表真实客户业务验收。
 
-## 准备与来源核对
+## macOS / Linux 本机常驻安装
 
-客户服务器需 Linux x86_64、Python **3.12** 及 venv/ensurepip、root、CLI 至少 512 MiB 空闲空间。Python 3.11/3.13、ARM/macOS 不属于本发行包目标。服务另需本地 Docker/Compose ≥2.24、至少 4 GiB 内存和空闲磁盘、首次固定镜像获取网络。客户或安装同事先按自身服务器管理流程准备这些前置条件。
+在可信发行记录 `release.json` 中核对版本、来源提交、归档 SHA-256 和 `manifest_sha256`。先用 `shasum -a 256 <归档文件>`（macOS）或 `sha256sum <归档文件>`（Linux）核对归档与 `archive_sha256`，再解压到私有目录。进入解压后的 v0.3.0 目录，将下方占位符替换为可信记录中的清单摘要：
+
+```sh
+python3 -I scripts/install_local_kernel.py --mode business --root "$HOME/VideoFactory" \
+  --manifest-sha256 TRUSTED_MANIFEST_SHA256
+```
+
+安装器核验清单、脚本和随包核心 wheel 的 SHA-256，默认从 PyPI 获取当前平台的二进制依赖。离线时加 `--wheelhouse /绝对路径/wheels`，使用已核对且适配本机 Python 和平台的完整依赖目录。
+
+后续项目配置见 [本机无 n8n 指南](docs/product/LOCAL_BUSINESS_SETUP.md)。本机路线需要 Python 3.11+ 和 venv/ensurepip，使用本人私有目录和普通用户权限。
+
+## Linux 服务器完整栈的准备与来源核对
+
+客户服务器需 Linux x86_64、Python **3.12** 及 venv/ensurepip、root、CLI 至少 512 MiB 空闲空间。服务器完整栈目标限定为 Linux x86_64 和 Python 3.12。服务另需本地 Docker/Compose ≥2.24、至少 4 GiB 内存和空闲磁盘、首次固定镜像获取网络。客户或安装同事先按自身服务器管理流程准备这些前置条件。
 
 从可信交付渠道取得版本、来源提交、归档 SHA256 和 manifest SHA256（`release.json`）。先独立核对归档校验值，再解压、执行包内文件。`SHA256SUMS` 若与归档一起被替换，不能证明发布者身份；当前没有独立签名或公开自动更新服务。
 

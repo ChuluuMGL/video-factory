@@ -65,9 +65,30 @@ jobs:
           "$RUNNER_TEMP/vf-independent-local/vf-local" status
           "$RUNNER_TEMP/vf-independent-local/vf-local" plan --request-id cloud-install-smoke
           python .github/scripts/local-install-smoke.py "$RUNNER_TEMP/vf-independent-local"
-      - name: Install and exercise the separate business setup launcher
+      - name: Install and exercise the business setup launcher from an extracted release layout
         run: |
-          python scripts/install_local_kernel.py --mode business --root "$RUNNER_TEMP/vf-business-install" --package /tmp/vf-local-wheels/*.whl
+          VF_BUNDLE="$RUNNER_TEMP/vf-local-release"
+          mkdir -p "$VF_BUNDLE/scripts" "$VF_BUNDLE/wheels"
+          cp scripts/install_local_kernel.py "$VF_BUNDLE/scripts/"
+          cp /tmp/vf-local-wheels/*.whl "$VF_BUNDLE/wheels/"
+          VF_MANIFEST_SHA="$(python - "$VF_BUNDLE" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          import tomllib
+
+          bundle = Path(sys.argv[1])
+          version = tomllib.loads(Path('packages/video-factory-core/pyproject.toml').read_text())['project']['version']
+          files = {path.relative_to(bundle).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in bundle.rglob('*') if path.is_file()}
+          data = json.dumps({'schema': 1, 'version': version, 'files': files}).encode()
+          (bundle / 'manifest.json').write_bytes(data)
+          print(hashlib.sha256(data).hexdigest())
+          PY
+          )"
+          (cd "$VF_BUNDLE" && python -I scripts/install_local_kernel.py --mode business \
+            --root "$RUNNER_TEMP/vf-business-install" --manifest-sha256 "$VF_MANIFEST_SHA")
           python .github/scripts/local-business-install-smoke.py "$RUNNER_TEMP/vf-business-install"
       - name: Verify standalone macOS Python installation in a path with spaces
         if: runner.os == 'macOS'

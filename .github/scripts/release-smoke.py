@@ -50,6 +50,29 @@ with tempfile.TemporaryDirectory(prefix='vf-release-', dir='/root') as tmp:
         for name in json.loads((bundle/'dependency-downloads.json').read_text()):
             source=release/archive.name.removesuffix('.tar.gz')/name
             shutil.copyfile(source,bundle/name)
+    local_script = bundle / 'scripts/install_local_kernel.py'
+    manifest = json.loads((bundle / 'manifest.json').read_text())
+    assert hashlib.sha256(local_script.read_bytes()).hexdigest() == manifest['files']['scripts/install_local_kernel.py']
+    local_root = root / 'local-kernel'
+    local_argv = [sys.executable, '-I', str(local_script), '--mode', 'business',
+                  '--root', str(local_root), '--wheelhouse', str(bundle / 'wheels')]
+    command(local_argv, expected=2)
+    assert not local_root.exists()
+    local_argv += ['--manifest-sha256', receipt['manifest_sha256']]
+    invalid_digest = local_argv[:-1] + ['0' * 64]
+    command(invalid_digest, expected=2)
+    assert not local_root.exists()
+    core = bundle / 'wheels' / f'video_factory_core-{receipt["version"]}-py3-none-any.whl'
+    original_wheel = core.read_bytes()
+    core.write_bytes(original_wheel + b'altered')
+    command(local_argv, expected=2)
+    assert not local_root.exists()
+    core.write_bytes(original_wheel)
+    local_install = json.loads(command(local_argv).splitlines()[-1])
+    assert local_install['installed'] and local_install['mode'] == 'business'
+    assert not local_install['configuration_complete'] and local_install['real_model_calls'] == 0
+    assert all((local_root / name).is_file() for name in ('vf-setup', 'vf-run', 'vf-agent'))
+    assert command([str(local_root / 'environment/bin/vfctl'), '--version']).strip() == receipt['version']
     prefix = root / 'cli'
     argv = [sys.executable, '-I', str(bundle / 'install.py'), '--prefix', str(prefix), '--manifest-sha256', receipt['manifest_sha256']]
     first = json.loads(command(argv))
