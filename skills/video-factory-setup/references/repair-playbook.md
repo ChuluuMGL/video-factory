@@ -17,7 +17,7 @@
 | **`employee-mcp`**（真实业务员工受限通道） | 日常线上/测试项目排障、查任务日志、脚本预审改稿、受控失败任务修复重排、隔离副本源码修复预演 | 由管理员提前为本项目签发短期员工配置（`vf-business-employee-v1`，最长 2 小时），同事通过本人飞书官方设备授权换取短期项目凭证（最长 1 小时），请求严格限定在 `/v1/employee/*` | 员工不接触安装目录、管理员主密钥、用户长效 token 或模型 API Key；管理员可随时 `employee-suspend` 吊销 |
 | **`project-mcp`**（项目连接 / 本地隔离演练通道） | 连接已授权的项目受限委托凭证，或在本机 `fake-only` 隔离演练目录中验证排障与修复流程 | 仅读取当前受控会话的 `connection.json` 或受限委托凭证（`vfctl workbench-delegate issue` 按 `repair` / `edit` / `review` / `cost` 分角色签发） | 明确区分 `fake-only` 演练与真实项目；不得把本机管理员目录或 `owner.password` 直接交给员工 Agent 冒充权限隔离 |
 
-> **版本核对**：完整外部 MCP 客户端需本机安装 Node.js 22+；若所用旧固定包（如 a41）尚未包含 v0.3/M6 诊断接口（`inspect_task_logs`、`inspect_workflow_health`、`inspect_n8n_workflow`、`propose_n8n_patch`），应按对应版本的只读命令（`vf-agent` / `vfctl`）降级核查，不虚构未上线工具。
+> **版本与平台核对**：完整外部 MCP 客户端需本机安装 Node.js 22+（**macOS、Linux 与 Windows 原生均可直接运行远程 MCP 排障，无需在本机安装 Video Factory 引擎**）；若所用旧固定包（如 a41）尚未包含 v0.3/M6 诊断接口（`inspect_task_logs`、`inspect_workflow_health`、`inspect_n8n_workflow`、`propose_n8n_patch`），应按对应版本的只读命令（`vf-agent` / `vfctl`）降级核查，不虚构未上线工具。
 
 ### 2. 本机客户端挂接步骤（Codex / Claude / Cursor）
 
@@ -66,7 +66,7 @@ Step 4 精准分流修复（先生成透明预览卡 / Diff，人工确认后再
 
 | 故障分流 | 判定依据（须由只读步骤证实） | 允许的精准动作 | 红线与禁止事项 |
 | --- | --- | --- | --- |
-| **A. 任务重试 / 受控重排** | 状态明确为 `failed`，日志证实无远端供应商回执且未产生扣费（如明确的脚本生成前置失败、可恢复任务状态错误） | 生成 `repair_and_schedule` 预览卡（说明现状、保留失败 v1 → 新建 v2、明确预算/费用、锁定 `expected_version` 与 `confirmation_id`），人工确认后排入队列并跟踪异步完成状态 | 受项目持久化硬预算约束；未确认前不入队；不得覆盖或删除失败历史版本 |
+| **A. 任务重试 / 受控重排** | 状态明确为 `failed`，日志证实无远端供应商回执且未产生扣费（例如脚本阶段提交前中断 `SCRIPT_INTERRUPTED_BEFORE_SUBMISSION`，或其他明确可恢复的前置失败） | 生成 `repair_and_schedule` 预览卡（说明现状、保留失败 v1 → 新建 v2、明确预算/费用、锁定 `expected_version` 与 `confirmation_id`），人工确认后排入队列并跟踪异步完成状态 | 受项目持久化硬预算约束；未确认前不入队；不得覆盖或删除失败历史版本 |
 | **B. 脚本预审与自然语言改稿** | 任务处于 `awaiting_review` 或员工提出明确改稿意见 | 先调用 `review_or_edit_script`（`ai_prereview` 规则预审，¥0），再调用 `edit_preview` / `edit_generate_preview` 展示新旧 Diff 与费用说明，确认后提交新版本并核对飞书回写状态（`synced` / `reconciliation_required`） | 规则预审仅供参考，不能代替人工审核；审核通过脚本绝不自动授权视频费用 |
 | **C. 飞书 `1254002` / 影子副本对账** | 飞书写入返回 `1254002`、写入超时或 `board_writeback=reconciliation_required` | **先确认调度器已停机**，由管理员在安装环境运行 `python -m video_factory.shadow_copy_recovery inspect` 只读核对冻结票据与远端行（严格区分 `matches_pending` / `matches_prior` / `neither`），再按 `resolve` 显式收口 | **严禁清空写入意图或盲目重发远端写入**；`1254002` 不等于远端未提交 |
 | **D. n8n 节点受控补丁** | 现有/便携 n8n 路线，经 `inspect_n8n_workflow` 定位到允许字段问题（如分钟调度参数、便签、节点说明等） | 通过 `propose_n8n_patch` 生成字段级 Diff 预览与结构校验；员工仅可确认创建**停用预览副本**供验收；管理员核验后可执行停用状态下安全保存、回读校验与一键回滚 | 严禁修改凭据、连接、任意命令或敏感代码字段；员工禁止直接写回或激活生产工作流；结构校验不等于运行验收 |
