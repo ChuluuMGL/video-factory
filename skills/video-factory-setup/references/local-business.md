@@ -1,10 +1,20 @@
 # 无 n8n 本机常驻路线（v0.3 一键安装与业务运维）
 
-面向不会搭建 n8n、不租服务器的用户，在 macOS 或 Linux（Python 3.11+）本机直接安装独立 SQLite 加密账本与常驻业务引擎。执行前先核对当前源码或 wheel 包含 `scripts/install_local_kernel.py`、`vfctl local-setup`、`vfctl local-run` 与 `vfctl local-service`（a41 旧固定服务器归档不含此入口；不能只更新本 Skill 就宣称旧环境已获得该功能）。
+面向不会搭建 n8n、不租服务器的用户，在 macOS 或 Linux（Python 3.11+）本机直接安装独立 SQLite 加密账本与常驻业务引擎。从 v0.3.0 起，固定发行归档内含 `scripts/install_local_kernel.py` 和跨平台核心 wheel，可从解压目录直接安装。
 
 全流程将**环境安装、项目配置、飞书身份、付费模型执行、人工验收**五者在操作与回执中严格分离。完整产品说明见 [本机无 n8n 常驻指南](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/LOCAL_BUSINESS_SETUP.md)。
 
 ## 1. 一键安装独立环境（不收密码、不调模型）
+
+在可信发行记录 `release.json` 中核对版本、来源提交、归档 SHA-256 和 `manifest_sha256`。先用 `shasum -a 256 <归档文件>`（macOS）或 `sha256sum <归档文件>`（Linux）核对归档与 `archive_sha256`，再解压到私有目录。进入解压后的 v0.3.0 目录，将下方占位符替换为可信记录中的清单摘要：
+
+```sh
+python3 -I scripts/install_local_kernel.py --mode business --root "$HOME/VideoFactory" \
+  --manifest-sha256 TRUSTED_MANIFEST_SHA256
+```
+
+安装器核验清单、脚本和随包核心 wheel 的 SHA-256，默认从 PyPI 获取当前平台的二进制依赖。离线时加 `--wheelhouse /绝对路径/wheels`，使用已核对且适配本机 Python 和平台的完整依赖目录。
+
 
 准备一个父目录已存在、无符号链接的**全新绝对路径**（已存在目录不会被覆盖或接管；假模型 `--mode fake-only` 目录也不可转为真实项目）：
 

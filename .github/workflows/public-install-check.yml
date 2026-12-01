@@ -39,7 +39,7 @@ jobs:
           python - <<'PY'
           import os,re,json,hashlib,urllib.request
           from pathlib import Path
-          version=os.environ['VF_VERSION'];assert re.fullmatch(r'0\.1\.0a[0-9]+',version)
+          version=os.environ['VF_VERSION'];assert re.fullmatch(r'(?:(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)|0\.1\.0a[0-9]+)',version)
           assert re.fullmatch(r'[a-f0-9]{40}',os.environ['VF_SOURCE'])
           for k in ('VF_ARCHIVE','VF_MANIFEST'):assert re.fullmatch(r'[a-f0-9]{64}',os.environ[k])
           base='https://github.com/ChuluuMGL/video-factory/releases/download/v'+version+'/'
@@ -48,7 +48,7 @@ jobs:
           with urllib.request.urlopen(base+'release.json',timeout=60) as response:raw=response.read()
           r=json.loads(raw);assert r['version']==version and r['source_commit']==os.environ['VF_SOURCE']
           assert r['archive_sha256']==os.environ['VF_ARCHIVE'] and r['manifest_sha256']==os.environ['VF_MANIFEST']
-          assert re.fullmatch(r'video-factory-0\.1\.0a[0-9]+-linux-x86_64-cpython312\.tar\.gz',r['archive'])
+          assert r['archive'] == f'video-factory-{version}-linux-x86_64-cpython312.tar.gz'
           (p/'release.json').write_bytes(raw)
           with urllib.request.urlopen(base+r['archive'],timeout=90) as response:data=response.read(40*1024*1024)
           assert hashlib.sha256(data).hexdigest()==r['archive_sha256'];(p/r['archive']).write_bytes(data)

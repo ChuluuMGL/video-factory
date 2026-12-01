@@ -12,7 +12,7 @@ import zipfile
 def build(destination, receipt_file, repository, checked=False):
     assert re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository)
     receipt = json.loads(receipt_file.read_text())
-    assert re.fullmatch(r'0\.1\.0a[0-9]+', receipt['version'])
+    assert re.fullmatch(r'(?:(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)|0\.1\.0a[0-9]+)', receipt['version'])
     assert re.fullmatch(r'[a-f0-9]{40}', receipt['source_commit'])
     for key in ('archive_sha256', 'manifest_sha256'):
         assert re.fullmatch(r'[a-f0-9]{64}', receipt[key])

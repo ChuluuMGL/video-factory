@@ -57,6 +57,9 @@ def build(out, wheel_dirs, source, public_release=False):
             name = re.sub(r'[-_.]+', '-', info['Name']).lower()
             assert name not in names and re.fullmatch(r'[a-z0-9-]+', name)
             assert re.fullmatch(r'[A-Za-z0-9.+]+', info['Version'])
+            if name == 'video-factory-core':
+                assert info['Version'] == version
+                assert wheel.name == f'video_factory_core-{version}-py3-none-any.whl'
             names.add(name)
             sha = hashlib.sha256(wheel.read_bytes()).hexdigest()
             locks.append(f'{name}=={info["Version"]} --hash=sha256:{sha}')
@@ -74,6 +77,10 @@ def build(out, wheel_dirs, source, public_release=False):
     shutil.copyfile('distribution/install.py', root / 'install.py')
     shutil.copyfile('distribution/start.py', root / 'start.py')
     shutil.copyfile('distribution/bootstrap.sh', root / 'bootstrap.sh')
+    (root / 'scripts').mkdir()
+    local_installer = Path('scripts/install_local_kernel.py')
+    assert local_installer.is_file() and not local_installer.is_symlink()
+    shutil.copyfile(local_installer, root / local_installer)
     copy_tracked_skill(root / 'skill/video-factory-setup')
     # Deliver operator documentation only, never internal cloud receipts or
     # historical customer/test configuration through a blanket directory copy.

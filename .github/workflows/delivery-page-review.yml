@@ -67,7 +67,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
-            [[ "$RELEASE_TAG" =~ ^v0\.1\.0a[0-9]+$ ]]
+            [[ "$RELEASE_TAG" =~ ^v(0\.1\.0a[0-9]+|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]
             gh release download "$RELEASE_TAG" --pattern release.json --pattern handoff.json --pattern video-factory-setup.zip --dir ci-page/release
             python - <<'PY'
           import json,os

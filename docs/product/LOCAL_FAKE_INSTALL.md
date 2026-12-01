@@ -1,6 +1,6 @@
 # 无 n8n 本地安装候选
 
-本路线用于 macOS/Linux 隔离试用，Python 3.11+ 即可开始。不安装 n8n、Docker、Node.js 或数据库服务；使用独立 Python 环境、SQLite 和现有内置调度器。当前源码候选尚未进入 a41 发行包，不把旧包命令当作新功能。
+本路线用于 macOS/Linux 隔离试用，Python 3.11+ 即可开始。不安装 n8n、Docker、Node.js 或数据库服务；使用独立 Python 环境、SQLite 和现有内置调度器。v0.3.0 固定归档内含安装器。使用归档时，先核对整包 SHA-256，再在解压目录执行下文命令，并附上 `--manifest-sha256` 与可信发行记录中的清单摘要。
 
 ## 安装与启动
 

@@ -48,7 +48,7 @@
         <div class="install-toolbar"><div class="scenarios" role="group" aria-label="选择要做的事"><button type="button" data-mode="install" aria-pressed="true">第一次安装</button><button type="button" data-mode="project" aria-pressed="false">新增项目</button><button type="button" data-mode="resume" aria-pressed="false">继续上次安装</button><button type="button" data-mode="repair" aria-pressed="false">排查问题</button></div><a class="button secondary" href="video-factory-setup.zip" download id="download-skill">下载完整 Skill <span aria-hidden="true">↓</span></a></div>
         <div class="prompt-preview"><div class="prompt-toolbar"><label for="agent-prompt">发送给 AI 助手的指引</label><button type="button" id="copy-prompt" class="copy-button" aria-label="复制安装指引"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span>复制</span></button></div><textarea id="agent-prompt" readonly rows="9">正在读取安装包信息……</textarea></div>
         <div class="prompt-bottom"><p id="copy-feedback" role="status" aria-live="polite"></p></div>
-        <details class="release-details"><summary>版本与安装包</summary><p id="download-access">请按当前发行信息取得固定安装包，并由助手核对校验信息。</p><dl class="source-list"><dt>安装说明</dt><dd><a href="skill/SKILL.md" id="skill-source">阅读完整 Skill</a></dd><dt>服务器安装包</dt><dd><a id="release-link">读取中</a></dd><dt>当前版本</dt><dd id="version">读取中</dd><dt>文件校验信息</dt><dd><a href="release.json">供助手核对安装包</a></dd></dl></details>
+        <details class="release-details"><summary>版本与安装包</summary><p id="download-access">请按当前发行信息取得固定安装包，并由助手核对校验信息。</p><dl class="source-list"><dt>安装说明</dt><dd><a href="skill/SKILL.md" id="skill-source">阅读完整 Skill</a></dd><dt>固定版本安装包</dt><dd><a id="release-link">读取中</a></dd><dt>当前版本</dt><dd id="version">读取中</dd><dt>文件校验信息</dt><dd><a href="release.json">供助手核对安装包</a></dd></dl></details>
       </div>
       <aside class="preparation"><div class="prep-heading"><h3>安装前准备</h3><p>密码与密钥在私有终端填写。</p></div><ol>
         <li><span class="prep-number">01</span><strong>AI 助手</strong><span>能读取 Skill，并操作所选电脑或服务器。</span></li>
@@ -60,7 +60,7 @@
     <section id="help" class="section help-layout">
       <div class="section-heading"><h2>使用与维护</h2></div>
       <div class="faq">
-        <details><summary>可以不安装 n8n、不租服务器，直接在本机用吗？</summary><p>可以。v0.3 提供 macOS / Linux 无 n8n 本机常驻路线（Python 3.11+）：跟着 Skill 一键创建独立环境与 vf-setup、vf-run、vf-agent 启动器，无需安装 n8n 或 Docker；支持从普通目录自动校验并私有托管参考图、停机增量更新商品与成员配置，以及 launchd / systemd 用户级常驻启停。另保留零密钥假模型演练模式供纯本地预演。本页随附的 a41 固定 Linux 归档未内置该脚本，需使用已核验的 v0.3 版本或核心包；环境安装、项目配置、飞书授权、付费执行与真人验收分别确认，不会覆盖已有 n8n。</p></details>
+        <details><summary>可以不安装 n8n、不租服务器，直接在本机用吗？</summary><p>可以。v0.3 提供 macOS / Linux 无 n8n 本机常驻路线（Python 3.11+）：跟着 Skill 一键创建独立环境与 vf-setup、vf-run、vf-agent 启动器，无需安装 n8n 或 Docker；支持从普通目录自动校验并私有托管参考图、停机增量更新商品与成员配置，以及 launchd / systemd 用户级常驻启停。另保留零密钥假模型演练模式供纯本地预演。v0.3.0 固定归档包含本机安装器和跨平台核心 wheel。核验归档后解压即可安装，无需克隆仓库。环境安装、项目配置、飞书授权、付费执行与真人验收分别确认，不会覆盖已有 n8n。</p></details>
         <details id="setup"><summary>安装会完成哪些配置？</summary><p class="steps">识别环境与选择路线 → 安装独立运行目录或接入 n8n → 保存首个项目配置与私有凭据 → 本人飞书授权并核对原任务表。无 n8n 本机常驻、已有/便携 n8n、Ubuntu 完整栈均可按需选择；付费模型执行、后台常驻和员工表内审核随后逐项独立确认。</p></details>
         <details><summary>安装后，团队怎样使用？</summary><p>商品资料和创作要求放在飞书任务表；配置完成后，指定负责人核对并确认单次费用计划，再生成脚本。员工在原表查看脚本和成片、填写意见并审核。不同员工的权限隔离仍待真实验收。</p></details>
         <details><summary>新增项目、改商品或补参考图，需要重装吗？</summary><p>不需要重装。v0.3 本机常驻路线停机后可直接增量更新商品、卖点、参考图与成员，也可为纯脚本项目补配视频，历史任务和加密凭据保留；同一客户新增项目复用已有环境与服务，不同客户分别部署。</p><button type="button" class="text-button" id="choose-project">复制新增项目指引 ↗</button></details>
@@ -70,7 +70,7 @@
         <details><summary>模型和费用怎么配置？</summary><p>当前本机常驻内核与固定发行包接入 DeepSeek Flash 与 MiniMax H3。使用客户自己的 API 账户；密钥配置不生成内容，每次生成单独确认，结果在飞书审核。指定负责人逐条确认费用；更换模型或接口后重新确认计划。已完成单账号真实验收；第二账号权限仍待验。GPT、Gemini、MiniMax 文本、千问、豆包及可灵、Seedance、万相视频仍需独立验收；Seedream 是图片模型，也尚未接入固定包。旧项目案例不代表这些接口已进入正式安装包。</p></details>
       </div>
     </section>
-  <section class="section"><h2>无 n8n 本机常驻引擎（v0.3）</h2><p>不会搭 n8n、不租服务器的 macOS / Linux 用户，可由 Skill 引导一键创建独立 Python 环境、SQLite 加密账本与启动器：本人在私有终端隐藏录入密钥，参考图自动校验并复制到私有素材区，停机可增量修改商品与成员或补配视频。默认以只读模式常驻，支持 launchd / systemd 用户级启停与受限 Codex / 工作台接入；飞书身份授权、单次付费模型执行与团队人工验收彼此独立。详见 <a href="LOCAL_BUSINESS_SETUP.md">本机无 n8n 常驻安装与配置指南 ↗</a>（a41 固定服务器包未内置，按 v0.3 核验版本获取）。</p></section>
+  <section class="section"><h2>无 n8n 本机常驻引擎（v0.3）</h2><p>不会搭 n8n、不租服务器的 macOS / Linux 用户，可由 Skill 引导一键创建独立 Python 环境、SQLite 加密账本与启动器：本人在私有终端隐藏录入密钥，参考图自动校验并复制到私有素材区，停机可增量修改商品与成员或补配视频。默认以只读模式常驻，支持 launchd / systemd 用户级启停与受限 Codex / 工作台接入；飞书身份授权、单次付费模型执行与团队人工验收彼此独立。详见 <a href="LOCAL_BUSINESS_SETUP.md">本机无 n8n 常驻安装与配置指南 ↗</a>（选择含本机安装器的 v0.3.0 固定归档）。</p></section>
 </main>
   <footer><span class="brand">▸ Video Factory</span><p>Setup Skill · 自托管视频工作流</p><a href="customer-guide.md">阅读完整安装与使用指南 ↗</a></footer>
 <section aria-label="业务员工接入候选"><h2>员工使用自己的 Agent</h2><p>未发布候选支持本人飞书授权、项目限定的短期接入，以及管理员暂停和恢复。员工可以提出修订计划，费用批准保留给管理员。管理员还可限定一种源码修复，让员工在业务隔离副本中验证、应用和回退；不会修改生产工作流。既有工作流观测为只读快照，真实身份和同事独立验收仍需完成。</p></section>

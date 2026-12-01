@@ -18,14 +18,14 @@ description: Install, configure, resume, inspect and repair a self-hosted Video 
    - 若用户只想做**零密钥本地假模型演练**（不连飞书、不调真实模型），使用 `scripts/install_local_kernel.py --mode fake-only --root <全新目录>`（详见仓库 `docs/product/LOCAL_FAKE_INSTALL.md`）；假模型目录绝不能转换成真实业务项目。
 1. 读取 [操作流程](references/operations.md) 或 [本机无 n8n 常驻指南](references/local-business.md)，定位请求属于安装、续接、增量改配置、新项目、检查还是恢复。沿用当前会话已授权对象；目标不明时先做只读核对，不猜测目录或主机。
 2. 先读 [平台与模型矩阵](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/PLATFORMS_AND_MODELS.md)，明确告知所选路线的系统要求与模型范围：**v0.3 无 n8n 本机常驻**要求 macOS 或 Linux 与 Python 3.11+（Windows 原生暂不支持，Windows 本机请走便携 n8n）；**已有 / 便携 n8n**按 [现有 n8n 路线](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/EXISTING_N8N_INTEGRATION.md) 只读预检 API 与飞书；**Ubuntu 完整栈**要求 Ubuntu 24.04 x86_64、Python 3.12 + venv、root、本地 Docker/Compose，并核对可信 SSH 主机指纹。
-3. 核对固定版本、来源提交、归档 SHA256 与清单 SHA256（或 v0.3 候选 wheel 的 SHA256），先校验再执行。校验值须来自可信交付记录；a41 旧固定服务器归档未内置 `scripts/install_local_kernel.py`，缺失时明确说明获取方式，不擅自替用户改走安装 n8n 或租服务器。
+3. 核对固定版本、来源提交、归档 SHA256 与清单 SHA256（或 v0.3 候选 wheel 的 SHA256），先校验再执行。校验值须来自可信交付记录；v0.3.0 固定归档包含 `scripts/install_local_kernel.py` 和核心 wheel。a41 等旧固定包缺少该入口时，请引导获取带安装器的经核验版本。
 4. 只使用对应安装目录生成的启动器或 CLI 绝对路径。不要把 `isolated/vf` 或旧 canary 当作客户安装器；不建中央客户库、不自动启动旧 ECS、不另租服务器。
 
 ## 无 n8n 本机常驻路线（v0.3 一键安装与常驻运维）
 
 完整步骤与字段契约见 [本机无 n8n 常驻指南](references/local-business.md) 及 [本机业务配置文档](https://github.com/ChuluuMGL/video-factory/blob/main/docs/product/LOCAL_BUSINESS_SETUP.md)。五道边界逐步推进，不在一步内混淆：
 
-1. **一键安装独立环境（不收密钥、不启服务）**：在 macOS / Linux（Python 3.11+）执行 `python3 scripts/install_local_kernel.py --mode business --root "$HOME/VideoFactory"`（离线或固定 wheel 加 `--package <已校验.whl>` 与可选 `--wheelhouse <依赖目录>`）。`--root` 必须是父目录已存在的全新无符号链接绝对路径。安装器创建 `0700` 目录、符号链接 `venv`（兼容 macOS `uv`/独立 Python，请保留基础解释器）及 `vf-setup`、`vf-run`、`vf-agent` 三个固定启动器。回执 `installed=true`、`configuration_complete=false`、`real_model_calls=0`。
+1. **一键安装独立环境（不收密钥、不启服务）**：在 macOS / Linux（Python 3.11+）核验并解压 v0.3.0 归档后，执行 `python3 -I scripts/install_local_kernel.py --mode business --root "$HOME/VideoFactory" --manifest-sha256 TRUSTED_MANIFEST_SHA256`。清单摘要取自可信交付记录。默认下载当前平台的二进制依赖，离线时使用 `--wheelhouse <本机完整依赖目录>`。`--root` 必须是父目录已存在的全新无符号链接绝对路径。安装器创建 `0700` 目录、符号链接 `venv`（兼容 macOS `uv`/独立 Python，请保留基础解释器）及 `vf-setup`、`vf-run`、`vf-agent` 三个固定启动器。回执 `installed=true`、`configuration_complete=false`、`real_model_calls=0`。
 2. **项目配置与参考图自动托管**：Agent 可协助准备仅含非秘密字段的私有计划（如 `$HOME/vf-local-config/project.json`，目录 `0700`、文件 `0600`）并用 `<安装目录>/vf-setup --plan <计划文件> --check` 离线校验；或由本人在真实私有终端运行 `<安装目录>/vf-setup --plan <计划文件> --interactive --bind`。管理员密码（至少 14 位）、飞书 App Secret、DeepSeek 脚本 Key、MiniMax 视频 Key 仅通过隐藏 TTY 或本人 `0600` 文件输入，写入 `runtime.sqlite3` 与 `master.key`（`0600`）。配置视频（`MiniMax-H3`，`cn`/`global`）时，参考图可直接从普通可读目录选取（PNG/JPEG/WebP，单张 ≤30 MiB，每 SKU 1–9 张合计 ≤45 MiB）；向导校验无符号链接与 SHA-256 后自动复制到 `<安装目录>/business/references/<project>/<sku>/` 私有素材区（目录 `0700`、文件 `0600`），原图保留不动。
 3. **停机增量改配置与补配视频**：
    - **增量更新商品、参考图与成员**：先正常停止该目录正在运行的服务，编辑私有计划 JSON 后重跑 `<安装目录>/vf-setup --plan <计划文件>`。已存加密凭据自动复用，无需重输 Key；可更新 `products`（SKU、名称、`truth_source` 卖点规格）、参考图（自动重验并托管）及 `binding` 的 `submitters`/`reviewers`。历史任务与审核记录保留，审计记录变更前后 `plan_sha256`，自动吊销旧员工短期授权并使未提交的待执行批准失效；已绑定的飞书租户/Base/表、`app_id`、`billing_owner` 和视频 `region` 保持不可变。

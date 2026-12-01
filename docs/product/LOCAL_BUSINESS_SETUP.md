@@ -1,6 +1,6 @@
 # 无 n8n 本机常驻引擎一键安装与业务配置指南（v0.3）
 
-本指南面向不会搭建 n8n、不租服务器的 macOS 与 Linux（Python 3.11+）用户，说明如何通过 Setup Skill 与 `scripts/install_local_kernel.py --mode business` 在本机一键建立独立环境、SQLite 加密账本与常驻业务引擎（`vf-setup`、`vf-run`、`vf-agent` 及 `vfctl local-service`）。a41 旧固定服务器归档未内置此入口，请使用已核验的 v0.3 版本源码或同版本核心 wheel；Windows 原生暂不支持该安装器（Windows 本机请参考 [便携 n8n 指南](PORTABLE_N8N.md)）。
+本指南面向不会搭建 n8n、不租服务器的 macOS 与 Linux（Python 3.11+）用户，说明如何通过 Setup Skill 与 `scripts/install_local_kernel.py --mode business` 在本机一键建立独立环境、SQLite 加密账本与常驻业务引擎（`vf-setup`、`vf-run`、`vf-agent` 及 `vfctl local-service`）。从 v0.3.0 起，固定发行归档内含本机安装器和跨平台核心 wheel，解压后即可安装。 Windows 原生暂不支持该安装器（Windows 本机请参考 [便携 n8n 指南](PORTABLE_N8N.md)）。
 
 本机业务数据必须放在**全新私有目录**，不能把 `vfctl local`（`--mode fake-only`）的假模型演练账本转换成真实项目。现有 n8n 与 Ubuntu 服务器完整栈部署保持不变。全流程将**环境安装、项目配置、飞书身份、付费模型执行、人工验收**五者在文案与回执中严格分离。
 
@@ -13,6 +13,16 @@ Agent 可协助读取环境、查找组织/Base/表/字段 ID 并整理非秘密
 当前本机内核支持的脚本模型固定为 `deepseek-flash`，视频模型固定为 `MiniMax-H3`（`cn` 或 `global`）；不把便携 n8n 的扩展供应商直接等同于本机内核已支持。首次配置可输入 `skip`（或设 `video: null`）暂不配置视频，先跑通脚本审核闭环。
 
 ## 阶段一：一键安装独立环境（不收密钥、不启服务）
+
+在可信发行记录 `release.json` 中核对版本、来源提交、归档 SHA-256 和 `manifest_sha256`。先用 `shasum -a 256 <归档文件>`（macOS）或 `sha256sum <归档文件>`（Linux）核对归档与 `archive_sha256`，再解压到私有目录。进入解压后的 v0.3.0 目录，将下方占位符替换为可信记录中的清单摘要：
+
+```sh
+python3 -I scripts/install_local_kernel.py --mode business --root "$HOME/VideoFactory" \
+  --manifest-sha256 TRUSTED_MANIFEST_SHA256
+```
+
+安装器核验清单、脚本和随包核心 wheel 的 SHA-256，默认从 PyPI 获取当前平台的二进制依赖。离线时加 `--wheelhouse /绝对路径/wheels`，使用已核对且适配本机 Python 和平台的完整依赖目录。
+
 
 使用 v0.3 安装器指定 `--mode business` 与一个父目录已存在、无符号链接的全新绝对路径：
 
