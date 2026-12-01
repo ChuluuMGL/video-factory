@@ -85,7 +85,7 @@ def assess(answers, observed=None):
                           "若希望在 Windows 本机运行，请改选便携 n8n 路线（scripts/portable_n8n.py welcome）；或改在 macOS / Linux 电脑上执行无 n8n 一键安装。"]
             supported = False
         else:
-            next_steps = ["无需安装 n8n 或 Docker、无需另租服务器：在 macOS/Linux（Python 3.11+）使用 v0.3 的 scripts/install_local_kernel.py --mode business --root <全新私有目录> 一键创建独立环境与 vf-setup / vf-run / vf-agent。",
+            next_steps = ["在 macOS/Linux（Python 3.11+）核验并解压 v0.3.0 固定归档。使用包内 scripts/install_local_kernel.py --mode business --root <全新私有目录> --manifest-sha256 <可信清单摘要>，即可建立 vf-setup / vf-run / vf-agent，无需克隆仓库或安装 n8n 与 Docker。",
                           "按 references/local-business.md 分步推进：项目配置与参考图自动托管 → 飞书官方身份授权与原表接线 → 只读常驻或 launchd/systemd 用户服务启停；单次付费模型执行与真人表内验收单独确认。"]
             supported = True
             entry = "scripts/install_local_kernel.py --mode business"
