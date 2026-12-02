@@ -10,6 +10,8 @@ import unittest
 from video_factory.short_drama_workflow import (
     ColorSwatchLock,
     GenerationRequest,
+    MusicArcPlan,
+    MusicArcSegment,
     ProductOverlayPlan,
     RawIdentity,
     ReferenceAsset,
@@ -25,6 +27,7 @@ from video_factory.short_drama_workflow import (
     select_stale_provider_assets_for_gc,
     validate_deliverable_timeline,
     validate_identity_lineage,
+    validate_music_arc_plan,
     validate_product_overlay_plan,
     validate_reference_assets,
     validate_video_block_request,
@@ -366,6 +369,138 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
         report_ok = preflight_director_plan([b1, b2, b2b], require_transform_or_use_beat=True)
         self.assertTrue(report_ok.ok)
         self.assertNotIn("missing_transform_or_use_montage", report_ok.warnings)
+
+    def test_spatial_teleport_and_static_actor_still_blocked(self) -> None:
+        b_near = SceneBlockPlan(
+            block_id="B4",
+            scene_id="HALL",
+            start_sec=0.0,
+            end_sec=6.0,
+            cuts_inside=2,
+            has_conflict_or_hook=True,
+            actor_zones={"ACT-LEAD": "entrance", "ACT-B": "beside_lead"},
+            no_music=True,
+        )
+        b_teleport = SceneBlockPlan(
+            block_id="B5",
+            scene_id="HALL",
+            start_sec=6.0,
+            end_sec=12.0,
+            cuts_inside=2,
+            actor_zones={"ACT-LEAD": "entrance", "ACT-B": "far_bar"},
+            zone_transition_motivated=False,
+            no_music=True,
+        )
+        report = preflight_director_plan([b_near, b_teleport])
+        self.assertFalse(report.ok)
+        self.assertTrue(any("SHORT_DRAMA_SPATIAL_TELEPORT_BLOCKED" in e for e in report.errors))
+
+        b_static_still = SceneBlockPlan(
+            block_id="B-STILL",
+            scene_id="HALL",
+            start_sec=0.0,
+            end_sec=1.3,
+            cuts_inside=1,
+            has_conflict_or_hook=True,
+            is_static_actor_still=True,
+            is_freeze_frame_ending=False,
+            no_music=True,
+        )
+        report_still = preflight_director_plan([b_static_still])
+        self.assertFalse(report_still.ok)
+        self.assertTrue(any("SHORT_DRAMA_STATIC_ACTOR_STILL_BLOCKED" in e for e in report_still.errors))
+
+        b_freeze_ok = SceneBlockPlan(
+            block_id="B-FREEZE",
+            scene_id="HALL",
+            start_sec=0.0,
+            end_sec=1.5,
+            cuts_inside=1,
+            has_conflict_or_hook=True,
+            is_static_actor_still=True,
+            is_freeze_frame_ending=True,
+            no_music=True,
+        )
+        self.assertTrue(preflight_director_plan([b_freeze_ok]).ok)
+
+    def test_short_exclamation_exempt_and_tts_on_lipsync_blocked(self) -> None:
+        short_ok = [
+            SpokenLineAudit(
+                "L-SHORT",
+                "ACT-A",
+                "B1",
+                timbre_similarity=0.71,
+                lip_sync_required=True,
+                timing_offset_ms=0.0,
+                duration_sec=0.65,
+                voice_method="native",
+            ),
+            SpokenLineAudit(
+                "L-STS",
+                "ACT-A",
+                "B3",
+                timbre_similarity=0.84,
+                lip_sync_required=True,
+                timing_offset_ms=12.0,
+                unified_pass_applied=True,
+                duration_sec=1.2,
+                voice_method="sts",
+            ),
+        ]
+        validate_voice_timbre_consistency(short_ok)
+
+        bad_tts = [
+            SpokenLineAudit(
+                "L-TTS-LIP",
+                "ACT-A",
+                "B3",
+                timbre_similarity=0.88,
+                lip_sync_required=True,
+                timing_offset_ms=5.0,
+                duration_sec=1.5,
+                voice_method="tts_cloned",
+            ),
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_voice_timbre_consistency(bad_tts)
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_TTS_ON_LIP_SYNC_BLOCKED")
+
+    def test_music_arc_plan_blocks_vocals_and_flat_energy(self) -> None:
+        vocal_bgm = MusicArcPlan(
+            track_id="TRK-VOCAL",
+            instrumental_only=False,
+            segments=(
+                MusicArcSegment("setup", 0.0, 18.0, 2),
+                MusicArcSegment("climax", 32.0, 56.0, 4),
+            ),
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_music_arc_plan(vocal_bgm)
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_VOCAL_BGM_COLLISION_BLOCKED")
+
+        flat_bgm = MusicArcPlan(
+            track_id="TRK-FLAT",
+            instrumental_only=True,
+            segments=(
+                MusicArcSegment("setup", 0.0, 18.0, 4),
+                MusicArcSegment("climax", 32.0, 56.0, 4),
+            ),
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx2:
+            validate_music_arc_plan(flat_bgm)
+        self.assertEqual(ctx2.exception.code, "SHORT_DRAMA_FLAT_MUSIC_ARC_BLOCKED")
+
+        good_arc = MusicArcPlan(
+            track_id="TRK-ARC",
+            instrumental_only=True,
+            segments=(
+                MusicArcSegment("setup", 0.0, 19.0, 1),
+                MusicArcSegment("transform", 19.0, 32.0, 3),
+                MusicArcSegment("climax", 32.0, 58.0, 5),
+                MusicArcSegment("outro", 58.0, 65.0, 2),
+            ),
+        )
+        validate_music_arc_plan(good_arc)
 
 
 if __name__ == "__main__":

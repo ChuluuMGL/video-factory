@@ -119,6 +119,23 @@ class SpokenLineAudit:
     lip_sync_required: bool = True
     timing_offset_ms: float = 0.0
     unified_pass_applied: bool = False
+    duration_sec: float = 1.5
+    voice_method: str = "native"  # "native" | "sts" | "tts_cloned"
+
+
+@dataclass(frozen=True)
+class MusicArcSegment:
+    stage: str  # "setup" | "transform" | "climax" | "outro"
+    start_sec: float
+    end_sec: float
+    energy_level: int  # 1 (low/minimal) .. 5 (peak groove)
+
+
+@dataclass(frozen=True)
+class MusicArcPlan:
+    track_id: str
+    instrumental_only: bool
+    segments: tuple[MusicArcSegment, ...]
 
 
 @dataclass(frozen=True)
@@ -132,6 +149,10 @@ class SceneBlockPlan:
     is_transform_or_use_beat: bool = False
     screen_sides: Mapping[str, str] = field(default_factory=dict)  # actor_id -> "left" | "right"
     axis_change_motivated: bool = False
+    actor_zones: Mapping[str, str] = field(default_factory=dict)  # actor_id -> zone e.g. "bar" | "beside_lead"
+    zone_transition_motivated: bool = False
+    is_static_actor_still: bool = False
+    is_freeze_frame_ending: bool = False
     no_music: bool = True
 
 
@@ -272,10 +293,22 @@ def validate_voice_timbre_consistency(
     *,
     min_similarity: float = 0.82,
     max_lip_sync_offset_ms: float = 50.0,
+    min_duration_for_timbre_gate_sec: float = 1.0,
+    allow_tts_on_lip_sync: bool = False,
 ) -> None:
-    """Gate cross-block speaker timbre consistency and lip-sync timing alignment."""
+    """Gate cross-block speaker timbre consistency and lip-sync timing alignment.
+
+    Sub-second exclamations (duration_sec < min_duration_for_timbre_gate_sec) are
+    exempted from hard speaker-embedding cosine rejection because short utterances
+    carry high embedding variance even on canonical anchor clips.
+    """
     for line in lines:
-        if line.timbre_similarity < min_similarity:
+        if line.lip_sync_required and line.voice_method == "tts_cloned" and not allow_tts_on_lip_sync:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_TTS_ON_LIP_SYNC_BLOCKED",
+                f"Line {line.line_id} uses cloned TTS on a lip-sync shot; use STS conversion to preserve cadence",
+            )
+        if line.duration_sec >= min_duration_for_timbre_gate_sec and line.timbre_similarity < min_similarity:
             raise ShortDramaGateError(
                 "SHORT_DRAMA_VOICE_TIMBRE_DRIFT_BLOCKED",
                 f"Line {line.line_id} ({line.actor_id} in {line.block_id}) similarity "
@@ -287,6 +320,28 @@ def validate_voice_timbre_consistency(
                 f"Line {line.line_id} timing offset {line.timing_offset_ms:.1f}ms exceeds "
                 f"{max_lip_sync_offset_ms:.1f}ms lip-sync tolerance",
             )
+
+
+def validate_music_arc_plan(plan: MusicArcPlan) -> None:
+    """Ensure commercial BGM is instrumental and follows an emotional energy arc."""
+    if not plan.instrumental_only:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_VOCAL_BGM_COLLISION_BLOCKED",
+            f"Track {plan.track_id} contains vocals that collide with spoken dialogue",
+        )
+    by_stage = {seg.stage: seg for seg in plan.segments}
+    setup = by_stage.get("setup")
+    climax = by_stage.get("climax")
+    if setup is None or climax is None:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_INCOMPLETE_MUSIC_ARC_BLOCKED",
+            f"Track {plan.track_id} must define at least setup and climax segments",
+        )
+    if climax.energy_level <= setup.energy_level:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_FLAT_MUSIC_ARC_BLOCKED",
+            f"Track {plan.track_id} has flat or inverted energy (setup={setup.energy_level}, climax={climax.energy_level})",
+        )
 
 
 def invalidate_downstream_on_look_change(
@@ -391,14 +446,25 @@ def preflight_director_plan(
     for block in blocks:
         if not block.no_music:
             errors.append(f"SHORT_DRAMA_MISSING_NO_MUSIC_CONSTRAINT:{block.block_id}")
+        duration = block.end_sec - block.start_sec
+        if block.is_static_actor_still and not block.is_freeze_frame_ending and duration > 0.8:
+            errors.append(f"SHORT_DRAMA_STATIC_ACTOR_STILL_BLOCKED:{block.block_id}")
         prev = prev_by_scene.get(block.scene_id)
-        if prev is not None and not block.axis_change_motivated:
-            shared = set(prev.screen_sides).intersection(block.screen_sides)
-            for actor_id in sorted(shared):
-                if prev.screen_sides[actor_id] != block.screen_sides[actor_id]:
-                    errors.append(
-                        f"SHORT_DRAMA_AXIS_FLIP_BLOCKED:{prev.block_id}->{block.block_id}:{actor_id}"
-                    )
+        if prev is not None:
+            if not block.axis_change_motivated:
+                shared = set(prev.screen_sides).intersection(block.screen_sides)
+                for actor_id in sorted(shared):
+                    if prev.screen_sides[actor_id] != block.screen_sides[actor_id]:
+                        errors.append(
+                            f"SHORT_DRAMA_AXIS_FLIP_BLOCKED:{prev.block_id}->{block.block_id}:{actor_id}"
+                        )
+            if not block.zone_transition_motivated:
+                shared_zones = set(prev.actor_zones).intersection(block.actor_zones)
+                for actor_id in sorted(shared_zones):
+                    if prev.actor_zones[actor_id] != block.actor_zones[actor_id]:
+                        errors.append(
+                            f"SHORT_DRAMA_SPATIAL_TELEPORT_BLOCKED:{prev.block_id}->{block.block_id}:{actor_id}"
+                        )
         prev_by_scene[block.scene_id] = block
 
     return PreflightReport(ok=not errors, errors=tuple(errors), warnings=tuple(warnings))
