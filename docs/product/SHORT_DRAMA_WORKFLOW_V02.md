@@ -19,12 +19,22 @@ This document defines the reusable short-drama ad quality gates added in `video_
 
 4. **Scene-Block Director Preflight (`preflight_director_plan`)**
    - Encourages 6–10s multi-cut `SceneBlock` execution plus faceless bridges and post-composite endings instead of over-sliced micro-shots.
-   - Emits warnings for excessive block counts (`> 8`), excessive total cuts (`> 22`), or missing early opening hooks (`< 4.0s`).
+   - Emits warnings for excessive block counts (`> 8`), excessive total cuts (`> 22`), missing early opening hooks (`< 4.0s`), or omitted product-use/transformation montage beats (`missing_transform_or_use_montage`) when `require_transform_or_use_beat=True`.
    - Blocks unmotivated 180-degree screen-side flips within the same scene (`SHORT_DRAMA_AXIS_FLIP_BLOCKED`) and missing `no_music` constraints (`SHORT_DRAMA_MISSING_NO_MUSIC_CONSTRAINT`).
 
-5. **Deliverable Audio Consistency**
+5. **Multi-Cut Reference Framing, HD Uploads & Provider Asset Quota GC**
+   - Multi-cut `scene_block` requests (`planned_cuts >= 2`) must supply at least 2 distinct-framing references (`SHORT_DRAMA_MULTICUT_REFS_INSUFFICIENT`) so video models do not collapse shot/reverse-shot scripts into a flat single-take medium shot.
+   - `validate_reference_assets` blocks uploading upscaled low-resolution thumbnails (`min_short_edge < 512`, `SHORT_DRAMA_LOW_RES_REF_UPLOAD_BLOCKED`).
+   - `select_stale_provider_assets_for_gc` selects only oldest unreferenced, non-pinned external asset IDs when reclaiming shared provider quota slots, preventing accidental deletion of active/shared reference IDs (`SHORT_DRAMA_PROVIDER_QUOTA_EXHAUSTED` if insufficient).
+
+6. **Real-Product Anti-Jitter Compositing (`validate_product_overlay_plan`)**
+   - Rejects raw unsmoothed 2D planar product overlays on 3D rotating handheld shots (`SHORT_DRAMA_UNSTABLE_PRODUCT_OVERLAY_BLOCKED`), which produce frame-to-frame jitter and pasted-on lighting mismatches.
+   - Standard pattern: pair a clean static real-packshot hero push (`static_hero_push`) ahead of native smooth hand-pickup footage (`none` or `feather_static_then_native`), and match ambient warm lighting, contact shadow softness, and film grain on static endcards.
+
+7. **Deliverable Audio & Cross-Block Voice Timbre Consistency**
    - Rejects exporting placeholder TTS (`SHORT_DRAMA_PLACEHOLDER_TTS_IN_DELIVERABLE`) and flags abrupt ambient floor jumps (`SHORT_DRAMA_AMBIENT_FLOOR_CLIFF`).
    - Requires human-approved `VoiceCard` assets for spoken `scene_block` requests.
+   - Because multi-block video models sample vocal timbre independently per block, `validate_voice_timbre_consistency` gates cross-block speaker similarity against each actor's canonical vocal anchor (`SHORT_DRAMA_VOICE_TIMBRE_DRIFT_BLOCKED`) and enforces lip-sync timing tolerance (`SHORT_DRAMA_LIP_SYNC_DRIFT_BLOCKED`) after closed-mouth VO re-dub or speech-to-speech (STS) unification passes.
 
 ## Verification Policy
 

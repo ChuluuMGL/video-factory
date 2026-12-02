@@ -10,18 +10,25 @@ import unittest
 from video_factory.short_drama_workflow import (
     ColorSwatchLock,
     GenerationRequest,
+    ProductOverlayPlan,
     RawIdentity,
+    ReferenceAsset,
     SceneBlockPlan,
     ShortDramaGateError,
+    SpokenLineAudit,
     StateLookSheet,
     TimelineClip,
     VoiceCard,
     audit_color_swatch_rgb,
     invalidate_downstream_on_look_change,
     preflight_director_plan,
+    select_stale_provider_assets_for_gc,
     validate_deliverable_timeline,
     validate_identity_lineage,
+    validate_product_overlay_plan,
+    validate_reference_assets,
     validate_video_block_request,
+    validate_voice_timbre_consistency,
 )
 
 
@@ -229,6 +236,136 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
         with self.assertRaises(ShortDramaGateError) as ctx2:
             validate_video_block_request(req_bad_vc)
         self.assertEqual(ctx2.exception.code, "SHORT_DRAMA_UNAPPROVED_VOICE_CARD")
+
+    def test_multicut_block_requires_distinct_framing_refs(self) -> None:
+        raw = _synth_raw()
+        look = _synth_look()
+        vc_ok = VoiceCard("VC-1", raw.actor_id, "e" * 64, "en-US", "approved", "reviewer-synth")
+
+        req_flat = GenerationRequest(
+            unit_id="BLK-MULTICUT-FLAT",
+            unit_kind="scene_block",
+            has_face=True,
+            identity_look=look,
+            raw_identity=raw,
+            no_music=True,
+            voice_cards=(vc_ok,),
+            planned_cuts=4,
+            distinct_framing_refs=1,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_video_block_request(req_flat)
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_MULTICUT_REFS_INSUFFICIENT")
+
+        req_ok = GenerationRequest(
+            unit_id="BLK-MULTICUT-OK",
+            unit_kind="scene_block",
+            has_face=True,
+            identity_look=look,
+            raw_identity=raw,
+            no_music=True,
+            voice_cards=(vc_ok,),
+            planned_cuts=4,
+            distinct_framing_refs=3,
+        )
+        validate_video_block_request(req_ok)
+
+    def test_reference_asset_hd_guard_and_safe_gc(self) -> None:
+        thumb = ReferenceAsset("AST-THUMB", 288, 512, "1" * 64, pinned=False, created_order=1)
+        hd_old = ReferenceAsset("AST-OLD", 720, 1280, "2" * 64, pinned=False, created_order=2)
+        hd_pinned = ReferenceAsset("AST-PIN", 720, 1280, "3" * 64, pinned=True, created_order=3)
+        hd_active = ReferenceAsset("AST-ACT", 720, 1280, "4" * 64, pinned=False, created_order=4)
+        hd_unused = ReferenceAsset("AST-UNUSED", 1080, 1920, "5" * 64, pinned=False, created_order=5)
+
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_reference_assets([hd_old, thumb])
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_LOW_RES_REF_UPLOAD_BLOCKED")
+
+        validate_reference_assets([hd_old, hd_pinned, hd_active, hd_unused])
+        reclaimed = select_stale_provider_assets_for_gc(
+            [hd_old, hd_pinned, hd_active, hd_unused],
+            active_asset_ids={"AST-ACT"},
+            slots_needed=2,
+        )
+        self.assertEqual(reclaimed, ["AST-OLD", "AST-UNUSED"])
+
+        with self.assertRaises(ShortDramaGateError) as ctx2:
+            select_stale_provider_assets_for_gc(
+                [hd_old, hd_pinned, hd_active],
+                active_asset_ids={"AST-ACT"},
+                slots_needed=2,
+            )
+        self.assertEqual(ctx2.exception.code, "SHORT_DRAMA_PROVIDER_QUOTA_EXHAUSTED")
+
+    def test_product_overlay_blocks_unsmoothed_planar_on_3d_motion(self) -> None:
+        bad = ProductOverlayPlan(
+            clip_id="CLIP-BOX-HAND",
+            subject_motion="3d_hand_rotation",
+            overlay_mode="planar_2d_tracking",
+            trajectory_smoothed=False,
+            lighting_matched=False,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_product_overlay_plan(bad)
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_UNSTABLE_PRODUCT_OVERLAY_BLOCKED")
+
+        good_hero = ProductOverlayPlan(
+            clip_id="CLIP-BOX-HERO",
+            subject_motion="static",
+            overlay_mode="static_hero_push",
+            has_preceding_static_hero=True,
+        )
+        good_native = ProductOverlayPlan(
+            clip_id="CLIP-BOX-LIFT",
+            subject_motion="3d_hand_rotation",
+            overlay_mode="feather_static_then_native",
+            has_preceding_static_hero=True,
+        )
+        validate_product_overlay_plan(good_hero)
+        validate_product_overlay_plan(good_native)
+
+    def test_cross_block_voice_timbre_and_lip_sync_gate(self) -> None:
+        drifted = [
+            SpokenLineAudit("L1", "ACT-A", "B1", timbre_similarity=0.95, lip_sync_required=True),
+            SpokenLineAudit("L2", "ACT-A", "B2", timbre_similarity=0.68, lip_sync_required=False),
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_voice_timbre_consistency(drifted)
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_VOICE_TIMBRE_DRIFT_BLOCKED")
+
+        bad_lipsync = [
+            SpokenLineAudit(
+                "L3",
+                "ACT-A",
+                "B3",
+                timbre_similarity=0.91,
+                lip_sync_required=True,
+                timing_offset_ms=85.0,
+                unified_pass_applied=True,
+            ),
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx2:
+            validate_voice_timbre_consistency(bad_lipsync)
+        self.assertEqual(ctx2.exception.code, "SHORT_DRAMA_LIP_SYNC_DRIFT_BLOCKED")
+
+        unified_ok = [
+            SpokenLineAudit("L1", "ACT-A", "B1", timbre_similarity=0.95, lip_sync_required=True, timing_offset_ms=0.0),
+            SpokenLineAudit("L2", "ACT-A", "B2", timbre_similarity=0.90, lip_sync_required=False, timing_offset_ms=120.0, unified_pass_applied=True),
+            SpokenLineAudit("L3", "ACT-A", "B3", timbre_similarity=0.88, lip_sync_required=True, timing_offset_ms=-25.0, unified_pass_applied=True),
+        ]
+        validate_voice_timbre_consistency(unified_ok)
+
+    def test_preflight_warns_missing_transform_montage_when_required(self) -> None:
+        b1 = SceneBlockPlan("B1", "S1", 0.0, 9.0, cuts_inside=3, has_conflict_or_hook=True, no_music=True)
+        b2 = SceneBlockPlan("B2", "S2", 9.0, 17.0, cuts_inside=2, no_music=True)
+        report_warn = preflight_director_plan([b1, b2], require_transform_or_use_beat=True)
+        self.assertTrue(report_warn.ok)
+        self.assertIn("missing_transform_or_use_montage", report_warn.warnings)
+
+        b2b = SceneBlockPlan("B2B", "S2", 17.0, 23.0, cuts_inside=2, is_transform_or_use_beat=True, no_music=True)
+        report_ok = preflight_director_plan([b1, b2, b2b], require_transform_or_use_beat=True)
+        self.assertTrue(report_ok.ok)
+        self.assertNotIn("missing_transform_or_use_montage", report_ok.warnings)
 
 
 if __name__ == "__main__":

@@ -7,9 +7,15 @@ submission and final deliverable assembly:
 2. Cascade stale invalidation when an upstream look sheet changes.
 3. SKU HSV color-swatch drift audit (circular hue + saturation bounds).
 4. Director Scene-Block + FacelessInsertBridge static preflight (slicing cap,
-   opening hook window, 180-degree axis consistency, and no_music lock).
-5. Deliverable audio consistency gate (blocks mixing placeholder TTS with
-   native voice-card audio or abrupt ambient floor jumps).
+   opening hook window, 180-degree axis consistency, transformation montage
+   check, and no_music lock).
+5. Multi-cut distinct-framing reference guard, HD reference resolution guard,
+   and safe external provider asset GC selection.
+6. Real-product 3D-motion compositing guard (blocks unsmoothed 2D planar
+   overlays on rotating handheld product shots).
+7. Deliverable audio & cross-block voice timbre consistency gate (blocks
+   placeholder TTS, ambient floor cliffs, cross-block timbre drift, and
+   lip-sync timing offsets).
 
 No provider I/O occurs in this module. Paid execution and human acceptance
 remain strictly separate upstream/downstream concerns.
@@ -80,6 +86,39 @@ class GenerationRequest:
     raw_identity: RawIdentity | None = None
     no_music: bool = True
     voice_cards: tuple[VoiceCard, ...] = ()
+    planned_cuts: int = 1
+    distinct_framing_refs: int = 1
+
+
+@dataclass(frozen=True)
+class ReferenceAsset:
+    asset_id: str
+    width: int
+    height: int
+    sha256: str
+    pinned: bool = False
+    created_order: int = 0
+
+
+@dataclass(frozen=True)
+class ProductOverlayPlan:
+    clip_id: str
+    subject_motion: str  # "static" | "3d_hand_rotation"
+    overlay_mode: str  # "none" | "static_hero_push" | "planar_2d_tracking" | "feather_static_then_native"
+    has_preceding_static_hero: bool = False
+    trajectory_smoothed: bool = False
+    lighting_matched: bool = False
+
+
+@dataclass(frozen=True)
+class SpokenLineAudit:
+    line_id: str
+    actor_id: str
+    block_id: str
+    timbre_similarity: float
+    lip_sync_required: bool = True
+    timing_offset_ms: float = 0.0
+    unified_pass_applied: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +129,7 @@ class SceneBlockPlan:
     end_sec: float
     cuts_inside: int
     has_conflict_or_hook: bool = False
+    is_transform_or_use_beat: bool = False
     screen_sides: Mapping[str, str] = field(default_factory=dict)  # actor_id -> "left" | "right"
     axis_change_motivated: bool = False
     no_music: bool = True
@@ -153,7 +193,7 @@ def validate_identity_lineage(request: GenerationRequest) -> None:
 
 
 def validate_video_block_request(request: GenerationRequest) -> None:
-    """Validate identity lineage, voice-card approval, and no_music lock."""
+    """Validate identity lineage, multi-cut refs, voice-card approval, and no_music lock."""
     validate_identity_lineage(request)
     if request.unit_kind == "scene_block":
         if not request.no_music:
@@ -161,12 +201,92 @@ def validate_video_block_request(request: GenerationRequest) -> None:
                 "SHORT_DRAMA_MISSING_NO_MUSIC_CONSTRAINT",
                 f"{request.unit_id} must set no_music=True to avoid conflicting AI BGM",
             )
+        if request.planned_cuts >= 2 and request.distinct_framing_refs < 2:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_MULTICUT_REFS_INSUFFICIENT",
+                f"{request.unit_id} plans {request.planned_cuts} cuts but provides only "
+                f"{request.distinct_framing_refs} distinct-framing reference(s)",
+            )
         for vc in request.voice_cards:
             if vc.review_status != "approved" or not vc.approved_by:
                 raise ShortDramaGateError(
                     "SHORT_DRAMA_UNAPPROVED_VOICE_CARD",
                     f"{request.unit_id} voice card {vc.voice_card_id} is not approved",
                 )
+
+
+def validate_reference_assets(
+    assets: Sequence[ReferenceAsset],
+    *,
+    min_short_edge: int = 512,
+) -> None:
+    """Block uploading upscaled low-resolution thumbnails as provider references."""
+    for asset in assets:
+        short_edge = min(asset.width, asset.height)
+        if short_edge < min_short_edge:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_LOW_RES_REF_UPLOAD_BLOCKED",
+                f"Reference asset {asset.asset_id} ({asset.width}x{asset.height}) "
+                f"is below min_short_edge={min_short_edge}",
+            )
+
+
+def select_stale_provider_assets_for_gc(
+    assets: Sequence[ReferenceAsset],
+    active_asset_ids: Iterable[str],
+    slots_needed: int,
+) -> list[str]:
+    """Select oldest unreferenced, non-pinned provider assets to reclaim quota slots."""
+    if slots_needed <= 0:
+        return []
+    active = set(active_asset_ids)
+    candidates = [
+        asset for asset in assets
+        if asset.asset_id not in active and not asset.pinned
+    ]
+    candidates.sort(key=lambda item: (item.created_order, item.asset_id))
+    if len(candidates) < slots_needed:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_PROVIDER_QUOTA_EXHAUSTED",
+            f"Need {slots_needed} free slot(s) but only {len(candidates)} unreferenced asset(s) can be reclaimed",
+        )
+    return [item.asset_id for item in candidates[:slots_needed]]
+
+
+def validate_product_overlay_plan(plan: ProductOverlayPlan) -> None:
+    """Block unsmoothed 2D planar product overlays on 3D rotating handheld shots."""
+    if (
+        plan.subject_motion == "3d_hand_rotation"
+        and plan.overlay_mode == "planar_2d_tracking"
+        and not (plan.trajectory_smoothed and plan.lighting_matched)
+    ):
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_UNSTABLE_PRODUCT_OVERLAY_BLOCKED",
+            f"Clip {plan.clip_id} applies raw 2D planar tracking onto 3D rotating motion; "
+            "use a preceding static real-product hero push plus native motion instead",
+        )
+
+
+def validate_voice_timbre_consistency(
+    lines: Sequence[SpokenLineAudit],
+    *,
+    min_similarity: float = 0.82,
+    max_lip_sync_offset_ms: float = 50.0,
+) -> None:
+    """Gate cross-block speaker timbre consistency and lip-sync timing alignment."""
+    for line in lines:
+        if line.timbre_similarity < min_similarity:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_VOICE_TIMBRE_DRIFT_BLOCKED",
+                f"Line {line.line_id} ({line.actor_id} in {line.block_id}) similarity "
+                f"{line.timbre_similarity:.2f} < {min_similarity:.2f}; run VO re-dub or STS unification",
+            )
+        if line.lip_sync_required and abs(line.timing_offset_ms) > max_lip_sync_offset_ms:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_LIP_SYNC_DRIFT_BLOCKED",
+                f"Line {line.line_id} timing offset {line.timing_offset_ms:.1f}ms exceeds "
+                f"{max_lip_sync_offset_ms:.1f}ms lip-sync tolerance",
+            )
 
 
 def invalidate_downstream_on_look_change(
@@ -243,6 +363,7 @@ def preflight_director_plan(
     max_scene_blocks: int = 8,
     max_total_cuts: int = 22,
     hook_window_sec: float = 4.0,
+    require_transform_or_use_beat: bool = False,
 ) -> PreflightReport:
     """Static director preflight before spending budget on images or video."""
     errors: list[str] = []
@@ -260,6 +381,11 @@ def preflight_director_plan(
     )
     if blocks and not has_early_hook:
         warnings.append(f"weak_opening_hook:no_hook_before_{hook_window_sec}s")
+
+    if require_transform_or_use_beat and blocks and not any(
+        b.is_transform_or_use_beat for b in blocks
+    ):
+        warnings.append("missing_transform_or_use_montage")
 
     prev_by_scene: dict[str, SceneBlockPlan] = {}
     for block in blocks:
