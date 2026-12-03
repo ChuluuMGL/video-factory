@@ -9,6 +9,7 @@ import unittest
 
 from video_factory.short_drama_workflow import (
     ColorSwatchLock,
+    CutBoundaryPair,
     GenerationRequest,
     MusicArcPlan,
     MusicArcSegment,
@@ -25,6 +26,7 @@ from video_factory.short_drama_workflow import (
     invalidate_downstream_on_look_change,
     preflight_director_plan,
     select_stale_provider_assets_for_gc,
+    validate_cut_boundary_audit,
     validate_deliverable_timeline,
     validate_identity_lineage,
     validate_music_arc_plan,
@@ -501,6 +503,73 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
             ),
         )
         validate_music_arc_plan(good_arc)
+
+    def test_cut_boundary_contact_sheet_audit_catches_bloopers(self) -> None:
+        unreviewed = [CutBoundaryPair(1, "S1", "S2", same_scene=True, contact_sheet_reviewed=False)]
+        with self.assertRaises(ShortDramaGateError) as ctx0:
+            validate_cut_boundary_audit(unreviewed)
+        self.assertEqual(ctx0.exception.code, "SHORT_DRAMA_CUT_SHEET_NOT_REVIEWED")
+
+        wardrobe_jump = [
+            CutBoundaryPair(
+                2,
+                "S-GOWN",
+                "S-MINI",
+                same_scene=True,
+                prev_wardrobe_tag="long_gown",
+                next_wardrobe_tag="mini_dress",
+                contact_sheet_reviewed=True,
+            )
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx1:
+            validate_cut_boundary_audit(wardrobe_jump)
+        self.assertEqual(ctx1.exception.code, "SHORT_DRAMA_WARDROBE_JUMP_AT_CUT")
+
+        fg_swap = [
+            CutBoundaryPair(
+                3,
+                "S-BLK4",
+                "S-BLK5",
+                same_scene=True,
+                prev_foreground_actor="ACT-B",
+                next_foreground_actor="ACT-C",
+                contact_sheet_reviewed=True,
+            )
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx2:
+            validate_cut_boundary_audit(fg_swap)
+        self.assertEqual(ctx2.exception.code, "SHORT_DRAMA_FOREGROUND_SWAP_AT_CUT")
+
+        flash_leak = [
+            CutBoundaryPair(
+                4,
+                "S-SMILE",
+                "S-PHOTO",
+                same_scene=True,
+                prev_out_luma_pct=94.5,
+                intentional_flash_cut=False,
+                contact_sheet_reviewed=True,
+            )
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx3:
+            validate_cut_boundary_audit(flash_leak)
+        self.assertEqual(ctx3.exception.code, "SHORT_DRAMA_OVEREXPOSED_FLASH_LEAK_AT_CUT")
+
+        clean = [
+            CutBoundaryPair(
+                5,
+                "S-SMILE-CLEAN",
+                "S-PHOTO",
+                same_scene=True,
+                prev_wardrobe_tag="mini_dress",
+                next_wardrobe_tag="mini_dress",
+                prev_foreground_actor="ACT-C",
+                next_foreground_actor="ACT-C",
+                prev_out_luma_pct=62.0,
+                contact_sheet_reviewed=True,
+            )
+        ]
+        validate_cut_boundary_audit(clean)
 
 
 if __name__ == "__main__":

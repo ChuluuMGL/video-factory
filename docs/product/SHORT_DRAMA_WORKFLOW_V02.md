@@ -37,6 +37,10 @@ This document defines the reusable short-drama ad quality gates added in `video_
    - `validate_voice_timbre_consistency` gates cross-block speaker similarity against each actor's canonical vocal anchor (`SHORT_DRAMA_VOICE_TIMBRE_DRIFT_BLOCKED`), exempts sub-second exclamations (`duration_sec < 1.0s`) from embedding false-positives, blocks cloned TTS on lip-sync shots (`SHORT_DRAMA_TTS_ON_LIP_SYNC_BLOCKED`, preferring zero-inference local STS conversion to preserve natural cadence), and enforces lip-sync timing tolerance (`SHORT_DRAMA_LIP_SYNC_DRIFT_BLOCKED`).
    - `validate_music_arc_plan` enforces instrumental-only scoring (`SHORT_DRAMA_VOCAL_BGM_COLLISION_BLOCKED`) with a rising emotional arc from `setup` to `climax` (`SHORT_DRAMA_FLAT_MUSIC_ARC_BLOCKED`).
 
+8. **Cut-Boundary Contact-Sheet Continuity Gate (`validate_cut_boundary_audit`)**
+   - Requires an explicit `OUT[n] | IN[n+1]` cut-boundary contact-sheet audit before final delivery (`SHORT_DRAMA_CUT_SHEET_NOT_REVIEWED`) because 1 fps video sampling easily misses 1-frame continuity bloopers.
+   - Blocks unmotivated same-scene wardrobe jumps (`SHORT_DRAMA_WARDROBE_JUMP_AT_CUT`), 1-frame foreground shoulder/actor swaps caused by splitting a continuous multi-character block (`SHORT_DRAMA_FOREGROUND_SWAP_AT_CUT`), and unmotivated overexposed provider flash frames leaked at a shot tail (`SHORT_DRAMA_OVEREXPOSED_FLASH_LEAK_AT_CUT`).
+
 ## Verification Policy
 
 - Unit tests live in `packages/video-factory-core/tests/test_short_drama_workflow.py` and use synthetic fixtures only (no customer assets, credentials, or external API calls).

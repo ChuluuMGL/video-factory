@@ -139,6 +139,23 @@ class MusicArcPlan:
 
 
 @dataclass(frozen=True)
+class CutBoundaryPair:
+    cut_index: int
+    prev_shot_id: str
+    next_shot_id: str
+    same_scene: bool
+    prev_wardrobe_tag: str | None = None
+    next_wardrobe_tag: str | None = None
+    prev_foreground_actor: str | None = None
+    next_foreground_actor: str | None = None
+    prev_out_luma_pct: float = 50.0
+    intentional_flash_cut: bool = False
+    wardrobe_change_motivated: bool = False
+    foreground_swap_motivated: bool = False
+    contact_sheet_reviewed: bool = True
+
+
+@dataclass(frozen=True)
 class SceneBlockPlan:
     block_id: str
     scene_id: str
@@ -342,6 +359,52 @@ def validate_music_arc_plan(plan: MusicArcPlan) -> None:
             "SHORT_DRAMA_FLAT_MUSIC_ARC_BLOCKED",
             f"Track {plan.track_id} has flat or inverted energy (setup={setup.energy_level}, climax={climax.energy_level})",
         )
+
+
+def validate_cut_boundary_audit(
+    pairs: Sequence[CutBoundaryPair],
+    *,
+    max_out_luma_pct: float = 88.0,
+    require_contact_sheet_review: bool = True,
+) -> None:
+    """Gate every adjacent cut boundary OUT[n] | IN[n+1] before final export."""
+    for pair in pairs:
+        if require_contact_sheet_review and not pair.contact_sheet_reviewed:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_CUT_SHEET_NOT_REVIEWED",
+                f"Cut #{pair.cut_index} ({pair.prev_shot_id}->{pair.next_shot_id}) "
+                "lacks OUT|IN contact-sheet sign-off",
+            )
+        if (
+            pair.same_scene
+            and pair.prev_wardrobe_tag is not None
+            and pair.next_wardrobe_tag is not None
+            and pair.prev_wardrobe_tag != pair.next_wardrobe_tag
+            and not pair.wardrobe_change_motivated
+        ):
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_WARDROBE_JUMP_AT_CUT",
+                f"Cut #{pair.cut_index} ({pair.prev_shot_id}->{pair.next_shot_id}) "
+                f"jumps wardrobe {pair.prev_wardrobe_tag}->{pair.next_wardrobe_tag} within same scene",
+            )
+        if (
+            pair.same_scene
+            and pair.prev_foreground_actor is not None
+            and pair.next_foreground_actor is not None
+            and pair.prev_foreground_actor != pair.next_foreground_actor
+            and not pair.foreground_swap_motivated
+        ):
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_FOREGROUND_SWAP_AT_CUT",
+                f"Cut #{pair.cut_index} ({pair.prev_shot_id}->{pair.next_shot_id}) "
+                f"swaps foreground actor {pair.prev_foreground_actor}->{pair.next_foreground_actor}",
+            )
+        if pair.prev_out_luma_pct > max_out_luma_pct and not pair.intentional_flash_cut:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_OVEREXPOSED_FLASH_LEAK_AT_CUT",
+                f"Cut #{pair.cut_index} ({pair.prev_shot_id}->{pair.next_shot_id}) "
+                f"OUT frame luma {pair.prev_out_luma_pct:.1f}% leaks an unmotivated provider flash",
+            )
 
 
 def invalidate_downstream_on_look_change(
