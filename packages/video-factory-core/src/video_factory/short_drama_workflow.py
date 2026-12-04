@@ -156,6 +156,15 @@ class CutBoundaryPair:
 
 
 @dataclass(frozen=True)
+class ShotColorProfile:
+    shot_id: str
+    scene_id: str
+    color_temp_kelvin: float
+    tint_shift: float = 0.0
+    grade_matched: bool = False
+
+
+@dataclass(frozen=True)
 class SceneBlockPlan:
     block_id: str
     scene_id: str
@@ -407,6 +416,34 @@ def validate_cut_boundary_audit(
                 f"Cut #{pair.cut_index} ({pair.prev_shot_id}->{pair.next_shot_id}) "
                 f"OUT frame luma {pair.prev_out_luma_pct:.1f}% leaks an unmotivated provider flash",
             )
+
+
+def validate_scene_color_consistency(
+    shots: Sequence[ShotColorProfile],
+    *,
+    max_kelvin_delta: float = 450.0,
+    max_tint_delta: float = 12.0,
+) -> None:
+    """Gate scene-level white-balance consistency across separately generated shots."""
+    prev_by_scene: dict[str, ShotColorProfile] = {}
+    for shot in shots:
+        prev = prev_by_scene.get(shot.scene_id)
+        if prev is not None:
+            k_delta = abs(shot.color_temp_kelvin - prev.color_temp_kelvin)
+            if k_delta > max_kelvin_delta:
+                raise ShortDramaGateError(
+                    "SHORT_DRAMA_SCENE_COLOR_TEMP_JUMP_BLOCKED",
+                    f"Scene {shot.scene_id} color temp jumps {k_delta:.0f}K "
+                    f"({prev.shot_id}->{shot.shot_id}) > {max_kelvin_delta:.0f}K; run scene grade pass",
+                )
+            t_delta = abs(shot.tint_shift - prev.tint_shift)
+            if t_delta > max_tint_delta:
+                raise ShortDramaGateError(
+                    "SHORT_DRAMA_SCENE_TINT_JUMP_BLOCKED",
+                    f"Scene {shot.scene_id} tint jumps {t_delta:.1f} "
+                    f"({prev.shot_id}->{shot.shot_id}) > {max_tint_delta:.1f}",
+                )
+        prev_by_scene[shot.scene_id] = shot
 
 
 def invalidate_downstream_on_look_change(

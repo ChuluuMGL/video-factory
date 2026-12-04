@@ -41,6 +41,9 @@ This document defines the reusable short-drama ad quality gates added in `video_
    - Requires an explicit `OUT[n] | IN[n+1]` cut-boundary contact-sheet audit before final delivery (`SHORT_DRAMA_CUT_SHEET_NOT_REVIEWED`) because 1 fps video sampling easily misses 1-frame continuity bloopers.
    - Blocks unmotivated same-scene wardrobe jumps (`SHORT_DRAMA_WARDROBE_JUMP_AT_CUT`), 1-frame foreground shoulder/actor swaps caused by splitting a continuous multi-character block (`SHORT_DRAMA_FOREGROUND_SWAP_AT_CUT`), and unmotivated overexposed provider flash frames leaked at a shot tail (`SHORT_DRAMA_OVEREXPOSED_FLASH_LEAK_AT_CUT`).
 
+9. **Scene-Level Color Temperature & Grade Consistency (`validate_scene_color_consistency`)**
+   - Complements SKU-level `ColorSwatchLock`: because separately generated video blocks carry independent white-balance and shadow tints, `validate_scene_color_consistency` rejects abrupt warm/cool temperature jumps (`> 450K`, `SHORT_DRAMA_SCENE_COLOR_TEMP_JUMP_BLOCKED`) or tint jumps (`SHORT_DRAMA_SCENE_TINT_JUMP_BLOCKED`) between shots in the same scene, enforcing a unified hero-reference scene grade pass before final export.
+
 ## Verification Policy
 
 - Unit tests live in `packages/video-factory-core/tests/test_short_drama_workflow.py` and use synthetic fixtures only (no customer assets, credentials, or external API calls).

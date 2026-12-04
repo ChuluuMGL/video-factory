@@ -18,6 +18,7 @@ from video_factory.short_drama_workflow import (
     ReferenceAsset,
     SceneBlockPlan,
     ShortDramaGateError,
+    ShotColorProfile,
     SpokenLineAudit,
     StateLookSheet,
     TimelineClip,
@@ -32,6 +33,7 @@ from video_factory.short_drama_workflow import (
     validate_music_arc_plan,
     validate_product_overlay_plan,
     validate_reference_assets,
+    validate_scene_color_consistency,
     validate_video_block_request,
     validate_voice_timbre_consistency,
 )
@@ -625,6 +627,22 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
             no_music=True,
         )
         self.assertTrue(preflight_director_plan([b_grouped_c, b_grouped_b]).ok)
+
+    def test_scene_color_temperature_and_tint_consistency(self) -> None:
+        jumpy = [
+            ShotColorProfile("S-COOL", "HALL", color_temp_kelvin=4200.0, tint_shift=0.0),
+            ShotColorProfile("S-WARM", "HALL", color_temp_kelvin=5100.0, tint_shift=2.0),
+        ]
+        with self.assertRaises(ShortDramaGateError) as ctx:
+            validate_scene_color_consistency(jumpy)
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_SCENE_COLOR_TEMP_JUMP_BLOCKED")
+
+        graded_ok = [
+            ShotColorProfile("S-COOL", "HALL", color_temp_kelvin=4300.0, tint_shift=-1.0, grade_matched=True),
+            ShotColorProfile("S-WARM-MATCHED", "HALL", color_temp_kelvin=4500.0, tint_shift=1.0, grade_matched=True),
+            ShotColorProfile("S-OTHER-SCENE", "HOME", color_temp_kelvin=3200.0, tint_shift=0.0, grade_matched=True),
+        ]
+        validate_scene_color_consistency(graded_ok)
 
 
 if __name__ == "__main__":
