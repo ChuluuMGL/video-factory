@@ -170,6 +170,8 @@ class SceneBlockPlan:
     zone_transition_motivated: bool = False
     is_static_actor_still: bool = False
     is_freeze_frame_ending: bool = False
+    dialogue_partner_id: str | None = None
+    reentry_motivated: bool = False
     no_music: bool = True
 
 
@@ -506,12 +508,28 @@ def preflight_director_plan(
         warnings.append("missing_transform_or_use_montage")
 
     prev_by_scene: dict[str, SceneBlockPlan] = {}
+    closed_partners_by_scene: dict[str, set[str]] = {}
+    last_partner_by_scene: dict[str, str | None] = {}
     for block in blocks:
         if not block.no_music:
             errors.append(f"SHORT_DRAMA_MISSING_NO_MUSIC_CONSTRAINT:{block.block_id}")
         duration = block.end_sec - block.start_sec
         if block.is_static_actor_still and not block.is_freeze_frame_ending and duration > 0.8:
             errors.append(f"SHORT_DRAMA_STATIC_ACTOR_STILL_BLOCKED:{block.block_id}")
+        if block.dialogue_partner_id is not None:
+            closed = closed_partners_by_scene.setdefault(block.scene_id, set())
+            last_partner = last_partner_by_scene.get(block.scene_id)
+            if (
+                block.dialogue_partner_id in closed
+                and last_partner != block.dialogue_partner_id
+                and not block.reentry_motivated
+            ):
+                errors.append(
+                    f"SHORT_DRAMA_FRAGMENTED_ACTOR_PAIR_BLOCKED:{block.block_id}:{block.dialogue_partner_id}"
+                )
+            if last_partner is not None and last_partner != block.dialogue_partner_id:
+                closed.add(last_partner)
+            last_partner_by_scene[block.scene_id] = block.dialogue_partner_id
         prev = prev_by_scene.get(block.scene_id)
         if prev is not None:
             if not block.axis_change_motivated:

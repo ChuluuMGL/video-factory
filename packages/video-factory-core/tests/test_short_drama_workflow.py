@@ -571,6 +571,61 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
         ]
         validate_cut_boundary_audit(clean)
 
+    def test_fragmented_actor_pair_dialogue_arc_blocked(self) -> None:
+        b1 = SceneBlockPlan(
+            block_id="B4-PRAISE",
+            scene_id="PARTY",
+            start_sec=0.0,
+            end_sec=6.0,
+            cuts_inside=2,
+            has_conflict_or_hook=True,
+            dialogue_partner_id="ACT-PARTNER-B",
+            no_music=True,
+        )
+        b2 = SceneBlockPlan(
+            block_id="B5-QA",
+            scene_id="PARTY",
+            start_sec=6.0,
+            end_sec=11.0,
+            cuts_inside=2,
+            dialogue_partner_id="ACT-PARTNER-C",
+            no_music=True,
+        )
+        b3_split = SceneBlockPlan(
+            block_id="B5-INVITE",
+            scene_id="PARTY",
+            start_sec=11.0,
+            end_sec=14.0,
+            cuts_inside=1,
+            dialogue_partner_id="ACT-PARTNER-B",
+            reentry_motivated=False,
+            no_music=True,
+        )
+        report_bad = preflight_director_plan([b1, b2, b3_split])
+        self.assertFalse(report_bad.ok)
+        self.assertTrue(any("SHORT_DRAMA_FRAGMENTED_ACTOR_PAIR_BLOCKED" in e for e in report_bad.errors))
+
+        b_grouped_c = SceneBlockPlan(
+            block_id="B5-C",
+            scene_id="PARTY",
+            start_sec=0.0,
+            end_sec=5.0,
+            cuts_inside=2,
+            has_conflict_or_hook=True,
+            dialogue_partner_id="ACT-PARTNER-C",
+            no_music=True,
+        )
+        b_grouped_b = SceneBlockPlan(
+            block_id="B5B-B",
+            scene_id="PARTY",
+            start_sec=5.0,
+            end_sec=13.0,
+            cuts_inside=3,
+            dialogue_partner_id="ACT-PARTNER-B",
+            no_music=True,
+        )
+        self.assertTrue(preflight_director_plan([b_grouped_c, b_grouped_b]).ok)
+
 
 if __name__ == "__main__":
     unittest.main()
