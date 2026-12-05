@@ -10,6 +10,7 @@ import unittest
 from video_factory.short_drama_workflow import (
     ColorSwatchLock,
     CutBoundaryPair,
+    DeliverableVariant,
     GenerationRequest,
     MusicArcPlan,
     MusicArcSegment,
@@ -28,6 +29,7 @@ from video_factory.short_drama_workflow import (
     preflight_director_plan,
     select_stale_provider_assets_for_gc,
     validate_cut_boundary_audit,
+    validate_deliverable_package,
     validate_deliverable_timeline,
     validate_identity_lineage,
     validate_music_arc_plan,
@@ -643,6 +645,66 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
             ShotColorProfile("S-OTHER-SCENE", "HOME", color_temp_kelvin=3200.0, tint_shift=0.0, grade_matched=True),
         ]
         validate_scene_color_consistency(graded_ok)
+
+    def test_deliverable_package_parity_loudness_and_bitrate_hygiene(self) -> None:
+        base_ok = DeliverableVariant(
+            variant_name="clean",
+            duration_sec=62.5,
+            file_size_mb=31.3,
+            audio_sha256="9" * 64,
+            integrated_lufs=-14.0,
+            true_peak_dbtp=-1.47,
+            frame_count=1501,
+        )
+        sub_ok = DeliverableVariant(
+            variant_name="bilingual_sub",
+            duration_sec=62.5,
+            file_size_mb=31.4,
+            audio_sha256="9" * 64,
+            integrated_lufs=-14.0,
+            true_peak_dbtp=-1.47,
+            frame_count=1501,
+        )
+        validate_deliverable_package([base_ok, sub_ok])
+
+        bloated = DeliverableVariant(
+            variant_name="bloated_grain",
+            duration_sec=62.5,
+            file_size_mb=106.1,
+            audio_sha256="9" * 64,
+            integrated_lufs=-14.0,
+            true_peak_dbtp=-1.47,
+            frame_count=1501,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx_bloat:
+            validate_deliverable_package([base_ok, bloated])
+        self.assertEqual(ctx_bloat.exception.code, "SHORT_DRAMA_DELIVERABLE_BITRATE_BLOAT_BLOCKED")
+
+        bad_audio = DeliverableVariant(
+            variant_name="en_sub",
+            duration_sec=62.5,
+            file_size_mb=31.3,
+            audio_sha256="8" * 64,
+            integrated_lufs=-14.0,
+            true_peak_dbtp=-1.47,
+            frame_count=1501,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx_audio:
+            validate_deliverable_package([base_ok, bad_audio])
+        self.assertEqual(ctx_audio.exception.code, "SHORT_DRAMA_AUDIO_TRACK_DIVERGENCE_BLOCKED")
+
+        bad_lufs = DeliverableVariant(
+            variant_name="loud",
+            duration_sec=62.5,
+            file_size_mb=31.3,
+            audio_sha256="9" * 64,
+            integrated_lufs=-10.2,
+            true_peak_dbtp=-0.3,
+            frame_count=1501,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx_lufs:
+            validate_deliverable_package([bad_lufs])
+        self.assertEqual(ctx_lufs.exception.code, "SHORT_DRAMA_LOUDNESS_OUT_OF_SPEC_BLOCKED")
 
 
 if __name__ == "__main__":

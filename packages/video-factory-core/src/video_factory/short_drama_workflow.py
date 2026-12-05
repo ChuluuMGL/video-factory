@@ -165,6 +165,20 @@ class ShotColorProfile:
 
 
 @dataclass(frozen=True)
+class DeliverableVariant:
+    variant_name: str  # e.g. "clean" | "en_sub" | "bilingual_sub"
+    duration_sec: float
+    file_size_mb: float
+    audio_sha256: str
+    integrated_lufs: float
+    true_peak_dbtp: float
+    frame_count: int
+    width: int = 720
+    height: int = 1280
+    fps: int = 24
+
+
+@dataclass(frozen=True)
 class SceneBlockPlan:
     block_id: str
     scene_id: str
@@ -444,6 +458,47 @@ def validate_scene_color_consistency(
                     f"({prev.shot_id}->{shot.shot_id}) > {max_tint_delta:.1f}",
                 )
         prev_by_scene[shot.scene_id] = shot
+
+
+def validate_deliverable_package(
+    variants: Sequence[DeliverableVariant],
+    *,
+    target_lufs: float = -14.0,
+    lufs_tolerance: float = 1.0,
+    max_true_peak_dbtp: float = -1.0,
+    max_mb_per_minute: float = 45.0,
+) -> None:
+    """Gate final multi-variant deliverable exports for audio parity, loudness, and bitrate hygiene."""
+    if not variants:
+        raise ShortDramaGateError("SHORT_DRAMA_EMPTY_DELIVERABLE_PACKAGE", "No deliverable variants supplied")
+
+    ref = variants[0]
+    for variant in variants:
+        if variant.audio_sha256 != ref.audio_sha256:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_AUDIO_TRACK_DIVERGENCE_BLOCKED",
+                f"Variant {variant.variant_name} audio hash diverges from {ref.variant_name}",
+            )
+        if variant.frame_count != ref.frame_count:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_FRAME_COUNT_DIVERGENCE_BLOCKED",
+                f"Variant {variant.variant_name} frame_count={variant.frame_count} != {ref.frame_count}",
+            )
+        if abs(variant.integrated_lufs - target_lufs) > lufs_tolerance or variant.true_peak_dbtp > max_true_peak_dbtp:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_LOUDNESS_OUT_OF_SPEC_BLOCKED",
+                f"Variant {variant.variant_name} loudness {variant.integrated_lufs:.2f} LUFS / "
+                f"{variant.true_peak_dbtp:.2f} dBTP violates target {target_lufs}±{lufs_tolerance} LUFS, "
+                f"<= {max_true_peak_dbtp} dBTP",
+            )
+        if variant.duration_sec > 0:
+            mb_per_min = variant.file_size_mb / (variant.duration_sec / 60.0)
+            if mb_per_min > max_mb_per_minute:
+                raise ShortDramaGateError(
+                    "SHORT_DRAMA_DELIVERABLE_BITRATE_BLOAT_BLOCKED",
+                    f"Variant {variant.variant_name} size {variant.file_size_mb:.1f} MB "
+                    f"({mb_per_min:.1f} MB/min > {max_mb_per_minute:.1f} MB/min); re-encode at commercial bitrate",
+                )
 
 
 def invalidate_downstream_on_look_change(
