@@ -10,7 +10,9 @@ Commercial short-drama ads (45–65 seconds, vertical 9:16) fail when assembled 
 
 | Stage | Goal | Paid Calls | Mandatory Human / Automated Gate |
 |---|---|---|---|
-| **Gate 0 · Asset & Identity Lock** | Lock 1-hop `StateLookSheet` keyframes per costume/transformation state, approved `VoiceCard` anchors, and physical SKU `ColorSwatchLock` HSV bounds. | Keyframes + voice cards only | Visual review of 1-hop look sheets, SKU HSV swatch strip, and voice-card audition before any video budget is spent. |
+| **Gate 0A · Script, Casting, 1-Hop Look & Voice Lock** | Approve 45–65s short-drama script, lock 1-hop `StateLookSheet` per costume/transformation state, approved `VoiceCard` anchors, and physical SKU `ColorSwatchLock` HSV bounds. | Keyframes + voice cards only | Review script hook/dialogue, 1-hop look sheets, SKU HSV swatch strip, and voice-card audition. |
+| **Gate 0B · Cast & Product Scale Lineup (`EnsembleScaleSheet`)** | Place all principal cast side-by-side on the same floor plane **inside a hero scene together with the core physical SKU** (locking relative heights, shoulder widths, and palm/body-to-product scale) **strictly before storyboarding**. | 1 composite lineup reference | Human sign-off on relative cast height ratios and realistic product size; all downstream multi-actor and SKU shots bind this sheet. |
+| **Gate 0C · Storyboard & Animatic Lock** | Plan 5–7 grouped 6–10s `SceneBlock`s + faceless bridges, render anchor keyframes referencing the locked look & scale sheets, and review the full storyboard strip. | Anchor keyframes only | Director preflight passes (`axis`, `spatial_zones`, `actor_pair_grouping`); human signs off story flow before unlocking video budget. |
 | **Gate 1A · High-Risk Pilot** | Run the 1–2 highest-risk dialogue `SceneBlock`s first (opening conflict + multi-speaker climax) under a hard per-gate budget cap. | 1–2 video blocks | Human acceptance of acting cadence, multi-cut shot/reverse-shot framing, and zero-BGM dry dialogue before scaling out. |
 | **Gate 1B · Grouped Scene-Blocks & Faceless Bridges** | Run remaining 6–10s multi-cut `SceneBlock`s grouped by dialogue partner, plus faceless product-use/transformation bridges (`has_face=False`). | Remaining blocks (single-shot) | Preflight blocks axis flips, spatial teleports, fragmented actor-pair arcs, low-res reference uploads, and unsafe quota GC. |
 | **Gate 2 · Voice Unification & Emotional Music Arc** | Extract canonical vocal anchor per actor; run zero-cost local STS voice conversion on drifted lines; score with an instrumental emotional-arc track (`setup → transform → climax → outro`). | ¥0 local STS + API BGM | Speaker-embedding cosine receipt (`>= 0.82`, exempting `< 1.0s` exclamations), lip-sync edge check (`<= 50ms`), and `MusicArcPlan` check. |
@@ -21,10 +23,11 @@ Commercial short-drama ads (45–65 seconds, vertical 9:16) fail when assembled 
 
 ## 2. Core Enforced Contracts (`video_factory.short_drama_workflow`)
 
-1. **One-Hop Identity Lineage (`RawIdentity -> StateLookSheet`)**
+1. **One-Hop Identity Lineage (`RawIdentity -> StateLookSheet`) & Cast/Product Scale Anchor (`EnsembleScaleSheet`)**
    - Every face-bearing keyframe or video block must bind both an immutable `RawIdentity` and a human-approved `StateLookSheet` with `lineage_depth <= 1` and `parent_sha256 == raw_identity.sha256`.
    - Multi-hop storyboard derivatives (`lineage_depth >= 2`) are blocked before upload or billing (`SHORT_DRAMA_MULTIHOP_IDENTITY_BLOCKED`).
    - Faceless transition inserts (`unit_kind == "faceless_bridge"`, `has_face == False`) cleanly bypass face-anchor checks so transformation/use montages do not add identity-drift risk.
+   - Immediately after individual look sheets are approved—and **strictly before storyboard/keyframe generation**—a locked `EnsembleScaleSheet` places all principal actors and the physical SKU product together in one hero scene (`validate_ensemble_scale_sheet`). Downstream multi-actor or product-interaction requests (`requires_scale_anchor=True`) require this approved sheet (`SHORT_DRAMA_SCALE_SHEET_MISSING` / `SHORT_DRAMA_UNAPPROVED_SCALE_SHEET_BLOCKED`), and `validate_scale_proportion_consistency` catches relative height inversion (`SHORT_DRAMA_CAST_HEIGHT_DRIFT_BLOCKED`) or oversized/undersized product drift (`SHORT_DRAMA_PRODUCT_SCALE_DRIFT_BLOCKED`).
 
 2. **Cascade `stale` Invalidation**
    - `invalidate_downstream_on_look_change` marks any downstream timeline clip bound to an older `look_sha256` as `stale`.
