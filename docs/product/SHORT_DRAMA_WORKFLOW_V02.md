@@ -82,11 +82,12 @@ Commercial short-drama ads (45–65 seconds, vertical 9:16) fail when assembled 
   - Consumer web music generators may be supported strictly as an optional human-uploaded `user_override_bgm` slot in project inputs, never as a headless worker dependency.
 - **Provider Audio Leakage Rule**:
   - Even when `no_music=True` is requested, video models may occasionally leak background chords or chimes on non-dialogue bridge/reaction blocks. Non-speaking bridge and reaction clips MUST have raw provider audio muted by default and replaced with continuous scene room tone.
-- **Mandatory Visual Audit Artifacts**:
+- **Mandatory Visual Audit Artifacts & Feishu-Safe Single-File Review Bundle (`vfctl short-drama-review`)**:
   - Every deliverable candidate produces three lightweight visual proof artifacts before human acceptance:
-    1. `cut_boundary_contact_sheet.jpg` (`OUT[n] | IN[n+1]` for every cut);
+    1. `cut_boundary_contact_sheet.jpg` (`OUT[n] | IN[n+1]` for every cut, planned deterministically via `vfctl short-drama-review plan-cuts`);
     2. `scene_grade_comparison.jpg` (before/after white-balance & neutral RGB swatches per scene);
     3. `sku_color_swatch_strip.jpg` (HSV measurements across all SKU shots plus endcard packshot side-by-side).
+  - `vfctl short-drama-review build` compiles all visual review artifacts into **one self-contained Base64 `review.html` capped at `<= 8 MB`** (safely below Feishu Drive's `12 MB` direct-preview cap, with zero relative asset links so images never break in sandbox preview), while keeping all audio/video files (`WAV`/`MP3`/`MP4`) out of HTML as native Feishu attachments.
 
 ---
 
