@@ -49,7 +49,9 @@ jobs:
       - name: Exercise Agent plans, local owner approval and execution receipts
         run: python -m unittest discover -s packages/video-factory-core/tests -p 'test_agent_plans.py' -v
       - name: Exercise short-drama v0.2 pre-billing gates and synthetic continuity fixtures
-        run: python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_workflow.py' -v
+        run: |
+          python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_workflow.py' -v
+          python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_review_bundle.py' -v
       - name: Exercise delegated script plans and original-row fences
         run: python -m unittest discover -s packages/video-factory-core/tests -p 'test_agent_script_plans.py' -v
       - name: Exercise local Feishu writeback recovery and receiver authority
