@@ -78,6 +78,26 @@ class ColorSwatchLock:
 
 
 @dataclass(frozen=True)
+class EnsembleScaleSheet:
+    """Locked cast-lineup + physical SKU scale reference inside a hero scene.
+
+    Produced immediately after individual look sheets and strictly before
+    storyboard/keyframe generation so relative actor heights and product-to-body
+    proportions stay consistent across all downstream multi-person and SKU shots.
+    """
+
+    sheet_id: str
+    sha256: str
+    scene_backdrop_id: str
+    actor_heights_cm: Mapping[str, float] = field(default_factory=dict)
+    product_dimensions_cm: Mapping[str, tuple[float, float, float]] = field(default_factory=dict)
+    includes_cast_lineup: bool = True
+    includes_product_in_scene: bool = True
+    review_status: str = "pending"
+    approved_by: str | None = None
+
+
+@dataclass(frozen=True)
 class GenerationRequest:
     unit_id: str
     unit_kind: str  # "keyframe" | "scene_block" | "faceless_bridge" | "post_ending"
@@ -88,6 +108,8 @@ class GenerationRequest:
     voice_cards: tuple[VoiceCard, ...] = ()
     planned_cuts: int = 1
     distinct_framing_refs: int = 1
+    ensemble_scale_sheet: EnsembleScaleSheet | None = None
+    requires_scale_anchor: bool = False
 
 
 @dataclass(frozen=True)
@@ -255,9 +277,90 @@ def validate_identity_lineage(request: GenerationRequest) -> None:
         )
 
 
+def validate_ensemble_scale_sheet(
+    sheet: EnsembleScaleSheet | None,
+    *,
+    required_actor_ids: Iterable[str] = (),
+    required_sku_ids: Iterable[str] = (),
+) -> None:
+    """Enforce a human-approved cast + product scale lineup sheet before storyboarding."""
+    if sheet is None:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_SCALE_SHEET_MISSING",
+            "Multi-actor or SKU-interaction work requires a locked EnsembleScaleSheet",
+        )
+    if sheet.review_status != "approved" or not sheet.approved_by:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_UNAPPROVED_SCALE_SHEET_BLOCKED",
+            f"Scale sheet {sheet.sheet_id} is not human-approved ({sheet.review_status})",
+        )
+    if not sheet.includes_cast_lineup or not sheet.includes_product_in_scene:
+        raise ShortDramaGateError(
+            "SHORT_DRAMA_INCOMPLETE_SCALE_SHEET_BLOCKED",
+            f"Scale sheet {sheet.sheet_id} must place both principal cast lineup and core SKU in scene",
+        )
+    for actor_id in required_actor_ids:
+        h = sheet.actor_heights_cm.get(actor_id)
+        if h is None or h <= 0:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_SCALE_SHEET_ACTOR_MISSING",
+                f"Scale sheet {sheet.sheet_id} is missing valid height_cm for actor {actor_id}",
+            )
+    for sku_id in required_sku_ids:
+        dims = sheet.product_dimensions_cm.get(sku_id)
+        if dims is None or len(dims) != 3 or any(d <= 0 for d in dims):
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_SCALE_SHEET_SKU_MISSING",
+                f"Scale sheet {sheet.sheet_id} is missing valid (w, h, d) cm dimensions for SKU {sku_id}",
+            )
+
+
+def validate_scale_proportion_consistency(
+    sheet: EnsembleScaleSheet,
+    *,
+    observed_actor_height_ratios: Mapping[tuple[str, str], float] = (),
+    observed_product_to_actor_ratios: Mapping[tuple[str, str], float] = (),
+    max_relative_error: float = 0.15,
+) -> None:
+    """Verify downstream shot actor height ratios and product proportions stay within tolerance."""
+    validate_ensemble_scale_sheet(sheet)
+    for (actor_a, actor_b), observed in dict(observed_actor_height_ratios).items():
+        ha = sheet.actor_heights_cm.get(actor_a)
+        hb = sheet.actor_heights_cm.get(actor_b)
+        if ha is None or hb is None or hb <= 0:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_SCALE_SHEET_ACTOR_MISSING",
+                f"Cannot verify ratio ({actor_a}/{actor_b}): missing from {sheet.sheet_id}",
+            )
+        expected = ha / hb
+        if abs(observed - expected) / expected > max_relative_error:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_CAST_HEIGHT_DRIFT_BLOCKED",
+                f"Observed height ratio {actor_a}/{actor_b}={observed:.3f} drifts from "
+                f"locked {expected:.3f} (> {max_relative_error:.0%})",
+            )
+    for (sku_id, actor_id), observed in dict(observed_product_to_actor_ratios).items():
+        dims = sheet.product_dimensions_cm.get(sku_id)
+        ha = sheet.actor_heights_cm.get(actor_id)
+        if dims is None or ha is None or ha <= 0:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_SCALE_SHEET_SKU_MISSING",
+                f"Cannot verify SKU ratio ({sku_id}/{actor_id}): missing from {sheet.sheet_id}",
+            )
+        expected = dims[1] / ha
+        if abs(observed - expected) / expected > max_relative_error:
+            raise ShortDramaGateError(
+                "SHORT_DRAMA_PRODUCT_SCALE_DRIFT_BLOCKED",
+                f"Observed product/actor ratio {sku_id}/{actor_id}={observed:.4f} drifts from "
+                f"locked {expected:.4f} (> {max_relative_error:.0%})",
+            )
+
+
 def validate_video_block_request(request: GenerationRequest) -> None:
-    """Validate identity lineage, multi-cut refs, voice-card approval, and no_music lock."""
+    """Validate identity lineage, scale anchor, multi-cut refs, voice cards, and no_music lock."""
     validate_identity_lineage(request)
+    if request.requires_scale_anchor:
+        validate_ensemble_scale_sheet(request.ensemble_scale_sheet)
     if request.unit_kind == "scene_block":
         if not request.no_music:
             raise ShortDramaGateError(

@@ -11,6 +11,7 @@ from video_factory.short_drama_workflow import (
     ColorSwatchLock,
     CutBoundaryPair,
     DeliverableVariant,
+    EnsembleScaleSheet,
     GenerationRequest,
     MusicArcPlan,
     MusicArcSegment,
@@ -31,10 +32,12 @@ from video_factory.short_drama_workflow import (
     validate_cut_boundary_audit,
     validate_deliverable_package,
     validate_deliverable_timeline,
+    validate_ensemble_scale_sheet,
     validate_identity_lineage,
     validate_music_arc_plan,
     validate_product_overlay_plan,
     validate_reference_assets,
+    validate_scale_proportion_consistency,
     validate_scene_color_consistency,
     validate_video_block_request,
     validate_voice_timbre_consistency,
@@ -705,6 +708,100 @@ class ShortDramaWorkflowV02Tests(unittest.TestCase):
         with self.assertRaises(ShortDramaGateError) as ctx_lufs:
             validate_deliverable_package([bad_lufs])
         self.assertEqual(ctx_lufs.exception.code, "SHORT_DRAMA_LOUDNESS_OUT_OF_SPEC_BLOCKED")
+
+    def test_ensemble_scale_sheet_locks_cast_heights_and_product_proportions(self) -> None:
+        raw = _synth_raw()
+        look = _synth_look()
+        vc_ok = VoiceCard("VC-1", raw.actor_id, "e" * 64, "en-US", "approved", "reviewer-synth")
+
+        sheet_pending = EnsembleScaleSheet(
+            sheet_id="SCALE-SYNTH-01",
+            sha256="7" * 64,
+            scene_backdrop_id="SCENE-HALL",
+            actor_heights_cm={"ACT-SYNTH-001": 165.0, "ACT-SYNTH-002": 182.0},
+            product_dimensions_cm={"SKU-SYNTH-01": (7.2, 16.5, 4.5)},
+            review_status="pending",
+            approved_by=None,
+        )
+        req_missing = GenerationRequest(
+            unit_id="BLK-MULTI",
+            unit_kind="scene_block",
+            has_face=True,
+            identity_look=look,
+            raw_identity=raw,
+            voice_cards=(vc_ok,),
+            requires_scale_anchor=True,
+            ensemble_scale_sheet=None,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx_missing:
+            validate_video_block_request(req_missing)
+        self.assertEqual(ctx_missing.exception.code, "SHORT_DRAMA_SCALE_SHEET_MISSING")
+
+        req_unapproved = GenerationRequest(
+            unit_id="BLK-MULTI",
+            unit_kind="scene_block",
+            has_face=True,
+            identity_look=look,
+            raw_identity=raw,
+            voice_cards=(vc_ok,),
+            requires_scale_anchor=True,
+            ensemble_scale_sheet=sheet_pending,
+        )
+        with self.assertRaises(ShortDramaGateError) as ctx_unapproved:
+            validate_video_block_request(req_unapproved)
+        self.assertEqual(ctx_unapproved.exception.code, "SHORT_DRAMA_UNAPPROVED_SCALE_SHEET_BLOCKED")
+
+        sheet_ok = EnsembleScaleSheet(
+            sheet_id="SCALE-SYNTH-01",
+            sha256="7" * 64,
+            scene_backdrop_id="SCENE-HALL",
+            actor_heights_cm={"ACT-SYNTH-001": 165.0, "ACT-SYNTH-002": 182.0},
+            product_dimensions_cm={"SKU-SYNTH-01": (7.2, 16.5, 4.5)},
+            includes_cast_lineup=True,
+            includes_product_in_scene=True,
+            review_status="approved",
+            approved_by="reviewer-synth",
+        )
+        validate_ensemble_scale_sheet(
+            sheet_ok,
+            required_actor_ids=("ACT-SYNTH-001", "ACT-SYNTH-002"),
+            required_sku_ids=("SKU-SYNTH-01",),
+        )
+        validate_video_block_request(
+            GenerationRequest(
+                unit_id="BLK-MULTI-OK",
+                unit_kind="scene_block",
+                has_face=True,
+                identity_look=look,
+                raw_identity=raw,
+                voice_cards=(vc_ok,),
+                requires_scale_anchor=True,
+                ensemble_scale_sheet=sheet_ok,
+            )
+        )
+
+        # Height inversion / excessive height drift should fail
+        with self.assertRaises(ShortDramaGateError) as ctx_h:
+            validate_scale_proportion_consistency(
+                sheet_ok,
+                observed_actor_height_ratios={("ACT-SYNTH-002", "ACT-SYNTH-001"): 0.90},
+            )
+        self.assertEqual(ctx_h.exception.code, "SHORT_DRAMA_CAST_HEIGHT_DRIFT_BLOCKED")
+
+        # Oversized SKU product box should fail (expected 16.5/165 = 0.10, observed 0.16)
+        with self.assertRaises(ShortDramaGateError) as ctx_p:
+            validate_scale_proportion_consistency(
+                sheet_ok,
+                observed_product_to_actor_ratios={("SKU-SYNTH-01", "ACT-SYNTH-001"): 0.16},
+            )
+        self.assertEqual(ctx_p.exception.code, "SHORT_DRAMA_PRODUCT_SCALE_DRIFT_BLOCKED")
+
+        # Within ±15% tolerance passes cleanly
+        validate_scale_proportion_consistency(
+            sheet_ok,
+            observed_actor_height_ratios={("ACT-SYNTH-002", "ACT-SYNTH-001"): 1.08},
+            observed_product_to_actor_ratios={("SKU-SYNTH-01", "ACT-SYNTH-001"): 0.105},
+        )
 
 
 if __name__ == "__main__":
