@@ -108,12 +108,21 @@ def main(argv=None):
     template.add_argument("--credential-name", default="Video Factory worker")
     canary = commands.add_parser("canary", help="rehearse normal and repair lanes without any provider")
     canary.add_argument("--project-dir", type=Path, required=True)
-    from . import local_service, script_budget, short_drama_review_bundle, workbench_delegation
+    from . import (
+        local_service,
+        script_budget,
+        short_drama_feishu,
+        short_drama_review_bundle,
+        workbench_delegation,
+    )
     workbench_delegation.register(commands)
     local_service.register(commands)
     script_budget.register(commands)
     short_drama_review_bundle.register(commands)
+    short_drama_feishu.register(commands)
     args = parser.parse_args(argv)
+    if args.command == "short-drama-feishu":
+        return short_drama_feishu.cli(args)
     if args.command == "short-drama-review":
         return short_drama_review_bundle.cli(args)
     if args.command == "workbench-delegate":
