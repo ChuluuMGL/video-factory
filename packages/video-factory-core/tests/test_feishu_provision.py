@@ -76,7 +76,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual([option['name'] for option in status['property']['options']],list(STATUS_OPTIONS))
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
+        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name).resolve()
         (self.root/'runtime').mkdir(mode=0o700)
         self.store = RuntimeStore.install(self.root/'runtime', 'fixture', 'synthetic-fixture-password')
         self.admin = self.store.login('admin', 'synthetic-fixture-password')['token']
