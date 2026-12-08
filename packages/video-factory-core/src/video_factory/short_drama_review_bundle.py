@@ -20,6 +20,7 @@ import hashlib
 import html
 import json
 from pathlib import Path
+import re
 from typing import Any, Mapping, Sequence
 
 
@@ -45,6 +46,7 @@ _ALLOWED_IMAGE_MIMES: dict[str, str] = {
 }
 
 _NATIVE_MEDIA_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".webm", ".wav", ".mp3", ".m4a", ".aac"})
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 class ReviewBundleError(ValueError):
@@ -87,6 +89,59 @@ class NativeMediaAttachment:
 
 
 @dataclass(frozen=True)
+class MusicArcPhase:
+    time_range: str
+    label: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class StoryboardShot:
+    """Fixed 8-field canonical director shot card for Gate 4 review."""
+
+    shot_id: str
+    timecode: str
+    duration_sec: float
+    block_id: str
+    keyframe_path: Path
+    camera: str
+    action: str
+    scale_anchor: str
+    dialogue: str
+    voice_card: str
+    audio_beat: str
+    cut_and_redline: str
+    tags: tuple[str, ...] = ()
+    is_pilot: bool = False
+
+
+@dataclass(frozen=True)
+class StoryboardScene:
+    scene_id: str
+    title: str
+    environment: str = ""
+    shots: tuple[StoryboardShot, ...] = ()
+
+
+@dataclass(frozen=True)
+class DirectorStoryboard:
+    """Structured commercial short-drama director storyboard contract."""
+
+    aspect_ratio: str = "9:16"
+    resolution: str = "720x1280"
+    fps: int = 24
+    hook_sec: float = 3.0
+    sku_first_appear_sec: float = 0.0
+    sku_swatch_label: str = ""
+    sku_swatch_hex: tuple[str, ...] = ()
+    cast_scale_summary: str = ""
+    pilot_cost_cny: float = 0.0
+    full_cost_cny: float = 0.0
+    music_arc: tuple[MusicArcPhase, ...] = ()
+    scenes: tuple[StoryboardScene, ...] = ()
+
+
+@dataclass(frozen=True)
 class ReviewBundleSpec:
     task_id: str
     title: str
@@ -97,6 +152,201 @@ class ReviewBundleSpec:
     images: tuple[VisualAuditImage, ...] = ()
     native_attachments: tuple[NativeMediaAttachment, ...] = ()
     notes: tuple[str, ...] = ()
+    storyboard: DirectorStoryboard | None = None
+
+
+def validate_director_storyboard(sb: DirectorStoryboard) -> dict[str, Any]:
+    """Validate fixed 8-field shot completeness, unique IDs, swatch hex safety, and timing."""
+    if not sb.scenes:
+        raise ReviewBundleError("REVIEW_STORYBOARD_EMPTY_SCENES", "DirectorStoryboard requires at least one scene")
+    for hex_code in sb.sku_swatch_hex:
+        if not _HEX_COLOR_RE.match(hex_code):
+            raise ReviewBundleError(
+                "REVIEW_STORYBOARD_INVALID_SWATCH_HEX",
+                f"Swatch color must match #RRGGBB, got '{hex_code}'",
+            )
+
+    seen_ids: set[str] = set()
+    pilot_shot_ids: list[str] = []
+    total_duration = 0.0
+    shot_count = 0
+
+    for scene in sb.scenes:
+        if not scene.shots:
+            raise ReviewBundleError(
+                "REVIEW_STORYBOARD_EMPTY_SHOTS",
+                f"Scene '{scene.scene_id or scene.title}' must contain at least one shot",
+            )
+        for shot in scene.shots:
+            required_text = (
+                ("shot_id", shot.shot_id),
+                ("timecode", shot.timecode),
+                ("block_id", shot.block_id),
+                ("camera", shot.camera),
+                ("action", shot.action),
+                ("scale_anchor", shot.scale_anchor),
+                ("dialogue", shot.dialogue),
+                ("voice_card", shot.voice_card),
+                ("audio_beat", shot.audio_beat),
+                ("cut_and_redline", shot.cut_and_redline),
+            )
+            for fname, val in required_text:
+                if not str(val).strip():
+                    raise ReviewBundleError(
+                        "REVIEW_STORYBOARD_MISSING_REQUIRED_FIELD",
+                        f"Shot '{shot.shot_id or '?'}' is missing required storyboard field '{fname}'",
+                    )
+            if shot.shot_id in seen_ids:
+                raise ReviewBundleError(
+                    "REVIEW_STORYBOARD_DUPLICATE_SHOT_ID",
+                    f"Duplicate shot_id '{shot.shot_id}' in DirectorStoryboard",
+                )
+            if shot.duration_sec <= 0:
+                raise ReviewBundleError(
+                    "REVIEW_STORYBOARD_INVALID_DURATION",
+                    f"Shot '{shot.shot_id}' must have positive duration_sec, got {shot.duration_sec}",
+                )
+            seen_ids.add(shot.shot_id)
+            total_duration += float(shot.duration_sec)
+            shot_count += 1
+            if shot.is_pilot:
+                pilot_shot_ids.append(shot.shot_id)
+
+    return {
+        "scene_count": len(sb.scenes),
+        "shot_count": shot_count,
+        "total_duration_sec": round(total_duration, 2),
+        "pilot_shot_ids": pilot_shot_ids,
+        "pilot_cost_cny": round(float(sb.pilot_cost_cny), 2),
+        "full_cost_cny": round(float(sb.full_cost_cny), 2),
+    }
+
+
+def _storyboard_tag_class(tag: str) -> str:
+    if "试拍" in tag or "pilot" in tag.lower():
+        return "tag-pilot"
+    if "SKU" in tag or "色标" in tag or "口播" in tag:
+        return "tag-sku"
+    if "后期" in tag or "复用" in tag or "¥0" in tag:
+        return "tag-zero"
+    return "tag-std"
+
+
+def _render_director_storyboard_html(
+    sb: DirectorStoryboard,
+    embedded_records: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any]]:
+    """Render the standardized 3-layer, 8-field-per-shot Director Storyboard HTML section."""
+    summary = validate_director_storyboard(sb)
+
+    swatch_dots = "".join(
+        f'<span class="swatch-dot" style="background:{hex_code}"></span>' for hex_code in sb.sku_swatch_hex
+    )
+    swatch_html = (
+        f'<div class="swatch-bar">{swatch_dots}'
+        f'<span class="sum-note">{html.escape(sb.sku_swatch_label)}</span></div>'
+        if (swatch_dots or sb.sku_swatch_label)
+        else '<div class="sum-note">未配置色标基准</div>'
+    )
+
+    arc_html = ""
+    if sb.music_arc:
+        segs = []
+        for i, phase in enumerate(sb.music_arc):
+            tone_cls = f"arc-{(i % 4) + 1}"
+            segs.append(
+                f'<div class="arc-seg {tone_cls}">'
+                f"<strong>{html.escape(phase.time_range)} · {html.escape(phase.label)}</strong>"
+                f"<small>{html.escape(phase.detail)}</small></div>"
+            )
+        arc_html = (
+            '<div class="arc-box">'
+            '<div class="arc-title">全片配乐情绪弧线（纯音乐无人声冲突 · 对白自动闪避）</div>'
+            f'<div class="arc-track">{"".join(segs)}</div></div>'
+        )
+
+    scene_blocks: list[str] = []
+    for scene in sb.scenes:
+        shot_cards: list[str] = []
+        for shot in scene.shots:
+            img_path = Path(shot.keyframe_path)
+            if img_path.is_symlink() or not img_path.is_file():
+                raise ReviewBundleError(
+                    "REVIEW_IMAGE_NOT_REGULAR_FILE",
+                    f"Storyboard keyframe must be an existing regular file: {img_path}",
+                )
+            raw = img_path.read_bytes()
+            mime = _detect_image_mime(img_path, raw)
+            b64 = base64.b64encode(raw).decode("ascii")
+            sha = hashlib.sha256(raw).hexdigest()
+            embedded_records.append(
+                {
+                    "section": "storyboard_shot",
+                    "shot_id": shot.shot_id,
+                    "title": f"{shot.shot_id} ({shot.block_id})",
+                    "filename": img_path.name,
+                    "mime": mime,
+                    "raw_bytes": len(raw),
+                    "sha256": sha,
+                }
+            )
+            tags = list(shot.tags)
+            if shot.is_pilot and not any("试拍" in t or "pilot" in t.lower() for t in tags):
+                tags.insert(0, "试拍锚点")
+            tags_html = "".join(
+                f'<span class="tag {_storyboard_tag_class(t)}">{html.escape(t)}</span>' for t in tags
+            )
+            shot_cards.append(
+                '<article class="shot-card">'
+                '<div class="shot-media">'
+                '<div class="shot-head-bar">'
+                f'<span class="shot-id">{html.escape(shot.shot_id)}</span>'
+                f'<span class="shot-tc">{html.escape(shot.timecode)} · {shot.duration_sec:.1f}s</span>'
+                "</div>"
+                f'<img alt="{html.escape(shot.shot_id)}" src="data:{mime};base64,{b64}" />'
+                f'<div class="shot-block-bar">{html.escape(shot.block_id)}</div>'
+                "</div>"
+                '<div class="shot-body">'
+                f'<div class="tag-row">{tags_html}</div>'
+                '<div class="field-grid">'
+                f'<div class="field"><div class="flabel">③ 景别与运镜</div><div class="fval">{html.escape(shot.camera)}</div></div>'
+                f'<div class="field"><div class="flabel">④ 画面动作与表演</div><div class="fval">{html.escape(shot.action)}</div></div>'
+                f'<div class="field"><div class="flabel">⑤ 人物与产品比例锚点</div><div class="fval">{html.escape(shot.scale_anchor)}</div></div>'
+                f'<div class="field"><div class="flabel">⑥ 台词 / 旁白与声卡</div><div class="fval"><strong>{html.escape(shot.dialogue)}</strong><br/><span class="muted">{html.escape(shot.voice_card)}</span></div></div>'
+                f'<div class="field"><div class="flabel">⑦ 音效与 BGM 节拍</div><div class="fval">{html.escape(shot.audio_beat)}</div></div>'
+                f'<div class="field field-warn"><div class="flabel">⑧ 接镜方式与防穿帮红线</div><div class="fval">{html.escape(shot.cut_and_redline)}</div></div>'
+                "</div></div></article>"
+            )
+        env_html = f'<div class="scene-env">{html.escape(scene.environment)}</div>' if scene.environment else ""
+        scene_blocks.append(
+            '<div class="scene-sec">'
+            f'<div class="scene-hdr"><h3>{html.escape(scene.title)}</h3>{env_html}</div>'
+            f'<div class="shot-list">{"".join(shot_cards)}</div></div>'
+        )
+
+    pilot_summary = ", ".join(summary["pilot_shot_ids"]) if summary["pilot_shot_ids"] else "按 Block 风险顺序选 2-3 镜"
+    section_html = (
+        "<section>"
+        "<h2>第 4 关 · 标准导演故事板（固定 8 栏逐镜格式）</h2>"
+        '<div class="sb-summary-grid">'
+        '<div class="sum-card"><div class="sum-k">画幅与节奏透视</div>'
+        f'<div class="sum-v">{html.escape(sb.aspect_ratio)} ({html.escape(sb.resolution)}) · {sb.fps}fps · {summary["shot_count"]} 镜 / {summary["total_duration_sec"]:.1f}s</div>'
+        f'<div class="sum-note">前 {sb.hook_sec:.1f}s 钩子起势 · SKU 首现 {sb.sku_first_appear_sec:.1f}s</div></div>'
+        f'<div class="sum-card"><div class="sum-k">上游锁定 SKU 色标</div>{swatch_html}</div>'
+        '<div class="sum-card"><div class="sum-k">上游锁定人物与比例基准</div>'
+        f'<div class="sum-v">{html.escape(sb.cast_scale_summary or "已绑定第 3 关全员比例合照")}</div>'
+        '<div class="sum-note">全片严格沿用 1 跳真源脸图与比例基准</div></div>'
+        '<div class="sum-card"><div class="sum-k">第 5 关试拍与预算预估</div>'
+        f'<div class="sum-v">先试拍 ¥{summary["pilot_cost_cny"]:.2f} → 全拍 ¥{summary["full_cost_cny"]:.2f}</div>'
+        f'<div class="sum-note">试拍锚点：{html.escape(pilot_summary)}</div></div>'
+        "</div>"
+        f"{arc_html}"
+        f'{"".join(scene_blocks)}'
+        '<div class="sb-guide"><strong>第 4 关审片人操作指南：</strong>'
+        "若局部镜头需调整，请直接在飞书任务表「审核意见」栏报<strong>镜号</strong>（如 <code>S04 景别拉近；S09 换角度</code>）再选「退回修改」；确认无误后选「通过」解锁第 5 关先试拍。</div>"
+        "</section>"
+    )
+    return section_html, summary
 
 
 def _detect_image_mime(path: Path, raw: bytes) -> str:
@@ -226,8 +476,15 @@ def build_feishu_review_html(
         )
         section_cards.setdefault(img.section, []).append(card)
 
+    storyboard_section = ""
+    storyboard_summary: dict[str, Any] | None = None
+    if spec.storyboard is not None:
+        storyboard_section, storyboard_summary = _render_director_storyboard_html(spec.storyboard, embedded_records)
+
     sections_html: list[str] = []
     for key in ("casting", "scale_lineup", "storyboard", "audit_cuts", "audit_grade", "audit_sku"):
+        if key == "storyboard" and storyboard_section:
+            sections_html.append(storyboard_section)
         cards = section_cards.get(key)
         if not cards:
             continue
@@ -311,6 +568,54 @@ def build_feishu_review_html(
   th, td {{ padding: 8px 10px; border-bottom: 1px solid #262c3a; text-align: left; }}
   th {{ color: #9aa4b8; font-weight: 600; }}
   code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }}
+  .sb-summary-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }}
+  .sum-card {{ background: #141924; border: 1px solid #262e40; border-radius: 10px; padding: 12px; }}
+  .sum-k {{ font-size: 11px; color: #8c99b2; margin-bottom: 5px; }}
+  .sum-v {{ font-size: 14px; font-weight: 600; color: #f3f6fd; }}
+  .sum-note {{ font-size: 12px; color: #9aa7bf; margin-top: 4px; }}
+  .swatch-bar {{ display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }}
+  .swatch-dot {{ width: 15px; height: 15px; border-radius: 4px; border: 1px solid rgba(255,255,255,.3); display: inline-block; }}
+  .arc-box {{ background: #141924; border: 1px solid #262e40; border-radius: 10px; padding: 12px 14px; margin-bottom: 18px; }}
+  .arc-title {{ font-size: 13px; font-weight: 600; color: #d6e2ff; margin-bottom: 8px; }}
+  .arc-track {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px; }}
+  .arc-seg {{ border-radius: 8px; padding: 8px 10px; font-size: 12px; }}
+  .arc-1 {{ background: #1d2638; border: 1px solid #334263; }}
+  .arc-2 {{ background: #2d2240; border: 1px solid #594185; }}
+  .arc-3 {{ background: #421d2b; border: 1px solid #963856; }}
+  .arc-4 {{ background: #163329; border: 1px solid #2f7a60; }}
+  .arc-seg small {{ display: block; color: #b7c2d6; font-size: 11px; margin-top: 2px; }}
+  .scene-sec {{ margin: 18px 0; }}
+  .scene-hdr {{ border-left: 4px solid #5b8cff; padding-left: 10px; margin-bottom: 10px; }}
+  .scene-hdr h3 {{ font-size: 15px; margin: 0 0 2px; color: #eaf0ff; }}
+  .scene-env {{ font-size: 12px; color: #96a4bd; }}
+  .shot-list {{ display: flex; flex-direction: column; gap: 12px; }}
+  .shot-card {{ display: grid; grid-template-columns: 195px 1fr; gap: 14px; background: #141924; border: 1px solid #262e40; border-radius: 10px; padding: 12px; }}
+  .shot-media {{ display: flex; flex-direction: column; gap: 6px; }}
+  .shot-head-bar {{ display: flex; justify-content: space-between; align-items: center; gap: 6px; }}
+  .shot-id {{ font-weight: 700; font-size: 13px; color: #fff; background: #2c4380; padding: 2px 8px; border-radius: 6px; }}
+  .shot-tc {{ font-size: 11px; color: #a7b4cc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
+  .shot-media img {{ width: 100%; height: auto; border-radius: 7px; border: 1px solid #2e374c; display: block; }}
+  .shot-block-bar {{ text-align: center; font-size: 11px; color: #9db0d4; background: #1a2130; border-radius: 6px; padding: 3px 6px; }}
+  .shot-body {{ display: flex; flex-direction: column; gap: 8px; }}
+  .tag-row {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+  .tag {{ font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 500; }}
+  .tag-pilot {{ background: #3f2d14; border: 1px solid #d4942a; color: #ffd992; }}
+  .tag-sku {{ background: #451828; border: 1px solid #d94c70; color: #ffb8ca; }}
+  .tag-zero {{ background: #143628; border: 1px solid #2f996c; color: #a3f5cf; }}
+  .tag-std {{ background: #1f2738; border: 1px solid #3a4663; color: #c7d4ee; }}
+  .field-grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }}
+  .field {{ background: #191f2d; border: 1px solid #252e42; border-radius: 8px; padding: 8px 10px; }}
+  .field-warn {{ background: #221b22; border-color: #593541; }}
+  .flabel {{ font-size: 11px; color: #8c9cb8; margin-bottom: 3px; font-weight: 600; }}
+  .field-warn .flabel {{ color: #f2a0b5; }}
+  .fval {{ font-size: 13px; color: #eef2fa; }}
+  .muted {{ color: #98a6bf; font-size: 12px; }}
+  .sb-guide {{ margin-top: 14px; background: #141924; border: 1px dashed #3d4d70; border-radius: 10px; padding: 12px; font-size: 13px; color: #cbd6eb; }}
+  @media (max-width: 780px) {{
+    .shot-card {{ grid-template-columns: 1fr; }}
+    .shot-media img {{ max-width: 240px; margin: 0 auto; }}
+    .field-grid {{ grid-template-columns: 1fr; }}
+  }}
 </style>
 </head>
 <body>
@@ -358,6 +663,7 @@ def build_feishu_review_html(
             }
             for att in spec.native_attachments
         ],
+        "storyboard_summary": storyboard_summary,
         "paid_model_calls": 0,
     }
     return html_doc, receipt
@@ -397,6 +703,64 @@ def load_spec_from_manifest(manifest_path: Path) -> ReviewBundleSpec:
             )
         )
 
+    storyboard: DirectorStoryboard | None = None
+    sb_raw = data.get("storyboard")
+    if isinstance(sb_raw, Mapping):
+        arc_phases = tuple(
+            MusicArcPhase(
+                time_range=str(p["time_range"]),
+                label=str(p["label"]),
+                detail=str(p.get("detail", "")),
+            )
+            for p in sb_raw.get("music_arc", ())
+        )
+        scenes_parsed: list[StoryboardScene] = []
+        for sc in sb_raw.get("scenes", ()):
+            shots_parsed: list[StoryboardShot] = []
+            for sh in sc.get("shots", ()):
+                kf_raw = Path(str(sh["keyframe_path"]))
+                kf_resolved = kf_raw if kf_raw.is_absolute() else (base_dir / kf_raw)
+                shots_parsed.append(
+                    StoryboardShot(
+                        shot_id=str(sh["shot_id"]),
+                        timecode=str(sh["timecode"]),
+                        duration_sec=float(sh["duration_sec"]),
+                        block_id=str(sh["block_id"]),
+                        keyframe_path=kf_resolved,
+                        camera=str(sh["camera"]),
+                        action=str(sh["action"]),
+                        scale_anchor=str(sh["scale_anchor"]),
+                        dialogue=str(sh["dialogue"]),
+                        voice_card=str(sh["voice_card"]),
+                        audio_beat=str(sh["audio_beat"]),
+                        cut_and_redline=str(sh["cut_and_redline"]),
+                        tags=tuple(str(t) for t in sh.get("tags", ())),
+                        is_pilot=bool(sh.get("is_pilot", False)),
+                    )
+                )
+            scenes_parsed.append(
+                StoryboardScene(
+                    scene_id=str(sc.get("scene_id", "")),
+                    title=str(sc["title"]),
+                    environment=str(sc.get("environment", "")),
+                    shots=tuple(shots_parsed),
+                )
+            )
+        storyboard = DirectorStoryboard(
+            aspect_ratio=str(sb_raw.get("aspect_ratio", "9:16")),
+            resolution=str(sb_raw.get("resolution", "720x1280")),
+            fps=int(sb_raw.get("fps", 24)),
+            hook_sec=float(sb_raw.get("hook_sec", 3.0)),
+            sku_first_appear_sec=float(sb_raw.get("sku_first_appear_sec", 0.0)),
+            sku_swatch_label=str(sb_raw.get("sku_swatch_label", "")),
+            sku_swatch_hex=tuple(str(h) for h in sb_raw.get("sku_swatch_hex", ())),
+            cast_scale_summary=str(sb_raw.get("cast_scale_summary", "")),
+            pilot_cost_cny=float(sb_raw.get("pilot_cost_cny", 0.0)),
+            full_cost_cny=float(sb_raw.get("full_cost_cny", 0.0)),
+            music_arc=arc_phases,
+            scenes=tuple(scenes_parsed),
+        )
+
     return ReviewBundleSpec(
         task_id=str(data["task_id"]),
         title=str(data["title"]),
@@ -407,6 +771,7 @@ def load_spec_from_manifest(manifest_path: Path) -> ReviewBundleSpec:
         images=tuple(images),
         native_attachments=tuple(attachments),
         notes=tuple(str(n) for n in data.get("notes", ())),
+        storyboard=storyboard,
     )
 
 
