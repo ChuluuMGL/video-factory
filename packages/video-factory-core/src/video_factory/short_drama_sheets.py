@@ -48,6 +48,9 @@ def render_sheets(manifest, sequence, master, before, out_dir, *, fps=24, ffmpeg
     grades, pigments = data['grade_samples'], data['sku_samples']
     if not cuts or not grades or not pigments or max(len(cuts), len(grades), len(pigments)) > 128:
         raise ReviewBundleError('REVIEW_INVALID_SHEET_SAMPLES')
+    reference_frames = [s['frame'] if before else s.get('reference_frame') for s in grades]
+    if any(type(n) != int or not 0 <= n < total for n in reference_frames):
+        raise ReviewBundleError('REVIEW_GRADE_REFERENCE_REQUIRED')
     samples = grades + pigments
     for sample in samples:
         n = sample['frame']
@@ -62,8 +65,10 @@ def render_sheets(manifest, sequence, master, before, out_dir, *, fps=24, ffmpeg
         dest = work / 'bundle'
         dest.mkdir()
         selected = {n for cut in cuts for n in (cut.out_frame, cut.in_frame)}
-        final = extract(master, selected | {s['frame'] for s in samples}, work/'final', ffmpeg)
-        original = extract(before, [s['frame'] for s in grades], work/'before', ffmpeg)
+        selected.update(s['frame'] for s in samples)
+        if before is None: selected.update(reference_frames)
+        final = extract(master, selected, work/'final', ffmpeg)
+        original = extract(before, reference_frames, work/'before', ffmpeg) if before else final
         def cell(path, label, roi=None, pigment=False):
             with Image.open(path) as im:
                 image = im.convert('RGB')
@@ -94,8 +99,13 @@ def render_sheets(manifest, sequence, master, before, out_dir, *, fps=24, ffmpeg
                  ('audit_sku','sku_color_swatch_strip.jpg')]
         sheet(names[0][1], [cell(final[n], f'{label} {n}') for c in cuts for label,n in
                             [('OUT',c.out_frame),('IN',c.in_frame)]], 4)
-        sheet(names[1][1], [cell(source[s['frame']], f"{label} {s['frame']}", s['roi'])
-                            for s in grades for label, source in [('Before',original),('After',final)]], 4)
+        grade_tiles = []
+        for sample, ref in zip(grades, reference_frames):
+            label = 'Before' if before else 'Reference'
+            grade_tiles.append(cell(original[ref], f'{label} {ref}', sample['roi']))
+            n = sample['frame']
+            grade_tiles.append(cell(final[n], f'Grade {n}', sample['roi']))
+        sheet(names[1][1], grade_tiles, 4)
         sheet(names[2][1], [cell(final[s['frame']], f"SKU {s['frame']}", s['roi'], True) for s in pigments],
               min(4,len(pigments)))
         sections = {section for section,_ in names}

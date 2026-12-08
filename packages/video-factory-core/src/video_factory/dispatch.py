@@ -99,6 +99,7 @@ def dispatch_with_results(store, token, project, master_key, media_root, *,
     native = NativeSync(store, master_key)
     with store.connect() as db:
         authorize(db, token, project)
+        drama_project = bool(meta(db, 'short-drama:tables:'+project))
         native_config = meta(db, 'native:config:'+project)
         native_context = native_config['context'] if native_config and native_config.get('enabled') else None
     native_review = {'status':'disabled'}
@@ -116,7 +117,7 @@ def dispatch_with_results(store, token, project, master_key, media_root, *,
             board_writeback = flush(store, project, native, native_config, lambda db: authorize(db, token, project))
         except RuntimeFault:
             board_writeback = {'status': 'attention_required', 'automatic_resubmit': False}
-    if native_context and native_config.get('workflow') == 'short-drama':
+    if drama_project:
         return {'project': project, 'native_review': native_review, 'workbench_writeback': board_writeback,
                 'provider_requests': 0, 'automatic_resubmit': False}
     result = dispatch_one(store, token, project, master_key, media_root,

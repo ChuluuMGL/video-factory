@@ -99,7 +99,7 @@ Setup 指定的脚本审核人只可审核脚本，视频审核人只可审核�
 
 ### 执行主机审片
 
-在执行主机安装 Pillow，并把 ffmpeg 放入 PATH。用 `vfctl short-drama-review audit-master --manifest REVIEW.json --sequence SEQUENCE.json --fps 24 --master FINAL.mp4 --before-grade BEFORE.mp4 --out-dir NEW_DIR` 一次生成三张 JPEG、8 MiB 以内的自包含 HTML 及回执。调色前后母版须共享时间轴。sequence 的切点与 plan-cuts 共用逐帧算法。为每个场景指定中性灰取样区，为每个商品露出（含最终包装）指定色块区，归一化坐标顺序为左、上、右、下。例如：
+在执行主机安装 Pillow，并把 ffmpeg 放入 PATH。用 `vfctl short-drama-review audit-master --manifest REVIEW.json --sequence SEQUENCE.json --fps 24 --master FINAL.mp4 --before-grade BEFORE.mp4 --out-dir NEW_DIR` 一次生成三张 JPEG、8 MiB 以内的自包含 HTML 及回执。调色前后母版须共享时间轴。只有最终母版时省略 --before-grade，并在每个 grade_samples 条目指定同场景标杆 reference_frame；此时图上明确标注 Reference。sequence 的切点与 plan-cuts 共用逐帧算法。为每个场景指定中性灰取样区，为每个商品露出（含最终包装）指定色块区，归一化坐标顺序为左、上、右、下。例如：
 
 ```json
 {"sequence":[{"master_start_frame":0,"frames":24},{"master_start_frame":24,"frames":24}],

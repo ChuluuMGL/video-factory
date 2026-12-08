@@ -188,6 +188,7 @@ def flush_gate(store, project, native, config, authorization):
             raise RuntimeFault('FEISHU_REVIEW_BINDING_CHANGED')
         rows = db.execute("SELECT key,value FROM meta WHERE substr(key,1,?)=? ORDER BY key",
                           (len(prefix), prefix)).fetchall()
+    needs_reconciliation = False
     for entry in rows:
         key, row = entry['key'], json.loads(entry['value'])
         pending = row.get('pending')
@@ -211,7 +212,8 @@ def flush_gate(store, project, native, config, authorization):
         fields = client.record(*dest)['fields']
         if not matches(fields):
             if snapshot(fields) != before or pending['status'] != 'pending':
-                return {'status': 'reconciliation_required', 'automatic_resubmit': False}
+                needs_reconciliation = True
+                continue
             with store.connect() as db:
                 authorization(db)
                 if (meta(db, key) != row or meta(db, 'native:config:'+project) != config
@@ -231,6 +233,8 @@ def flush_gate(store, project, native, config, authorization):
             row['pending'] = None
             save(db, key, row)
         return {'status': 'synced', 'provider_requests': 0}
+    if needs_reconciliation:
+        return {'status': 'reconciliation_required', 'automatic_resubmit': False}
     return {'status': 'idle', 'provider_requests': 0}
 
 

@@ -352,10 +352,10 @@ jobs:
           python .github/scripts/stage-public-release.py
           VF_CI_SCRIPT
       - name: Retain fixed install candidate for independent acceptance
-        if: github.event_name == 'pull_request' && github.head_ref == 'feat/short-drama-install-review'
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feat/short-drama-')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: short-drama-install-${{ github.event.pull_request.head.sha }}
+          name: install-candidate-${{ github.event.pull_request.head.sha }}
           path: public-release/
           if-no-files-found: error
           retention-days: 14

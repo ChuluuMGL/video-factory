@@ -115,6 +115,11 @@ class GateRoundTrip(unittest.TestCase):
         evidence(5,'verify-bundle',digest='a'*64)
         self.decision('ou_video')
         self.assertEqual(self.fields['审核阶段'],'已签收成片')
+        from video_factory.dispatch import dispatch_with_results
+        with patch('video_factory.dispatch.authorize'), patch('video_factory.feishu_native_sync.NativeSync', return_value=self.native), \
+                patch('video_factory.dispatch.dispatch_one', side_effect=AssertionError('unexpected paid dispatcher')):
+            dispatch = dispatch_with_results(self.store,'synthetic',self.project,b'',self.root)
+            self.assertEqual(dispatch['provider_requests'], 0)
         self.assertTrue(self.queue.enqueue_verified(self.project,self.last)['replayed'])
         self.assertEqual(self.queue.process_one(self.project)['status'],'idle')
         self.assertEqual(self.remote.writes,['base','table','table','table'])
@@ -213,5 +218,10 @@ class HostTools(unittest.TestCase):
             self.assertLessEqual(len(html),8*1024*1024)
             self.assertEqual(html.count(b'data:image/jpeg;base64,'),3)
             self.assertEqual(receipt['html_sha256'], hashlib.sha256(html).hexdigest())
+            sample.update(reference_frame=0)
+            seq.write_text(json.dumps({'sequence':[{'frames':12,'master_start_frame':0},
+                           {'frames':12,'master_start_frame':12}],'grade_samples':[sample],'sku_samples':[sample]}))
+            single = render_sheets(manifest,seq,master,None,root/'single',ffmpeg=ffmpeg)
+            self.assertEqual(len(single['embedded_images']), 3)
             for name in ('cut_boundary_contact_sheet','scene_grade_comparison','sku_color_swatch_strip'):
                 with Image.open(out/(name+'.jpg')) as im: im.verify()

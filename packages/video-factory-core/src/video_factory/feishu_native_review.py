@@ -124,27 +124,39 @@ class NativeReview:
                 if old['event'] != reduced: raise RuntimeFault('FEISHU_EVENT_ID_CONFLICT')
                 return {'status': old['status'], 'replayed': True}
             save(db, key, {'project': project, 'event': reduced, 'status': 'pending'})
+            if config.get('workflow') == 'short-drama':
+                save(db, 'pending:'+key, {'queue_key': key})
         return {'status': 'queued', 'provider_requests': 0}
 
     def process_one(self, project):
         prefix = 'native:event:' + identifier(project) + ':'
         pattern = prefix.replace('\\', '\\\\').replace('_', '\\_') + '%'
         with self.store.connect() as db:
-            rows = db.execute("SELECT key,value FROM meta WHERE key LIKE ? ESCAPE '\\' ORDER BY key LIMIT 1001",
-                              (pattern,)).fetchall()
-            if len(rows)>1000: raise RuntimeFault('FEISHU_EVENT_QUEUE_CAPACITY')
-            pending = [(row['key'],json.loads(row['value'])) for row in rows
-                       if json.loads(row['value']).get('project')==project and json.loads(row['value'])['status']=='pending']
+            config = meta(db, 'native:config:'+project)
+            if config and config.get('workflow') == 'short-drama':
+                # Keep durable replay receipts outside the bounded pending scan.
+                pending_prefix = 'pending:'+prefix
+                markers = db.execute("SELECT value FROM meta WHERE substr(key,1,?)=? ORDER BY key LIMIT 1000",
+                                     (len(pending_prefix), pending_prefix)).fetchall()
+                keys = [json.loads(row['value'])['queue_key'] for row in markers]
+                pending = [(key, meta(db,key)) for key in keys]
+            else:
+                rows = db.execute("SELECT key,value FROM meta WHERE key LIKE ? ESCAPE '\\' ORDER BY key LIMIT 1001",
+                                  (pattern,)).fetchall()
+                if len(rows)>1000: raise RuntimeFault('FEISHU_EVENT_QUEUE_CAPACITY')
+                pending = [(row['key'],json.loads(row['value'])) for row in rows
+                           if json.loads(row['value']).get('project')==project and json.loads(row['value'])['status']=='pending']
         for key, value in pending:
             try: result = self.consume_verified(project, value['event'])
             except RuntimeFault as error:
-                if str(error) in ('FEISHU_EVENT_SCOPE_DENIED','FEISHU_NATIVE_REVIEW_DISABLED'): continue
+                if str(error) in ('FEISHU_EVENT_SCOPE_DENIED','FEISHU_NATIVE_REVIEW_DISABLED','FEISHU_NATIVE_WRITEBACK_PENDING'): continue
                 if str(error) in FINAL_DENIALS or str(error).startswith('SHORT_DRAMA_'):
                     with self.store.connect() as db:
                         current = meta(db,key)
                         if current != value: raise RuntimeFault('FEISHU_EVENT_QUEUE_CHANGED')
                         current.update(status='denied', reason=str(error))
                         save(db,key,current)
+                        db.execute('DELETE FROM meta WHERE key=?', ('pending:'+key,))
                         self.store.audit(db,'feishu-event','native_review_denied',project)
                     return {'status':'denied','reason':str(error),'provider_requests':0}
                 raise
@@ -153,6 +165,7 @@ class NativeReview:
                 if current != value: raise RuntimeFault('FEISHU_EVENT_QUEUE_CHANGED')
                 current['status']='done'; current['result']=result
                 save(db,key,current)
+                db.execute('DELETE FROM meta WHERE key=?', ('pending:'+key,))
             return {'status':'processed','result':result}
         return {'status':'idle','provider_requests':0}
 

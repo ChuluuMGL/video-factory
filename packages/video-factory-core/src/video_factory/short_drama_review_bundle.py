@@ -811,8 +811,9 @@ def register(subparsers: Any) -> None:
     b.add_argument("--max-mb", type=float, default=8.0)
 
     sheets = sub.add_parser("audit-master", help="extract three audit sheets and compile the review HTML")
-    for arg in ("manifest", "sequence", "master", "before-grade", "out-dir"):
+    for arg in ("manifest", "sequence", "master", "out-dir"):
         sheets.add_argument("--"+arg, type=Path, required=True)
+    sheets.add_argument("--before-grade", type=Path, help="optional frame-aligned pre-grade master")
     sheets.add_argument("--fps", type=int, default=24)
 
     p = sub.add_parser("plan-cuts", help="compute deterministic OUT[n] | IN[n+1] cut-boundary frames")
