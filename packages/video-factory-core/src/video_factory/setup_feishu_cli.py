@@ -27,6 +27,7 @@ def register(commands):
     p.add_argument('--expect-revision', type=int)
     p.add_argument('--token-file', type=Path, help='private local administrator token')
     p.add_argument('--user-token-file', type=Path, help='private Feishu user access token; never raw CLI input')
+    p.add_argument('--workflow', choices=['short-drama'], help='select the three-table workflow during configure')
     p.add_argument('--expect-plan')
     p.add_argument('--project', help='exact installed project for the connection window')
     p.add_argument('--app-id')
@@ -41,6 +42,8 @@ def register(commands):
 
 def run(args):
     try:
+        if getattr(args, 'workflow', None) and args.action != 'configure':
+            raise SetupError('SETUP_WORKFLOW_ONLY_DURING_CONFIGURE')
         if args.action == 'terminal':
             from .setup_connect import run_terminal
             return run_terminal(args)
@@ -58,7 +61,7 @@ def run(args):
                 raise SetupError('SETUP_FEISHU_INTERACTIVE_REQUIRES_TTY')
             source = SessionStore(args.setup_session).read()
             session = ConnectionSession(args.session)
-            draft = session.start(source)
+            draft = session.start(source, workflow=getattr(args, 'workflow', None))
             if args.answers is not None:
                 answers = read_json(sys.stdin) if args.answers == '-' else read_input_file(args.answers)
                 result = session.answer(answers, args.expect_revision)

@@ -68,6 +68,7 @@ class NativeSync:
         with self.store.connect() as db:
             self.store.authorize(db, admin, 'admin')
             context = self.results.context(db, project)
+            short_drama = meta(db, 'short-drama:tables:'+project)
             old = meta(db, config_key(project))
             if old and old['context'] != context: raise RuntimeFault('FEISHU_NATIVE_CONTEXT_CHANGED')
             binding = self.results.bridge._binding(db, project)
@@ -82,12 +83,18 @@ class NativeSync:
         # Check document-event access before adding fields to an existing
         # customer table. Missing permission must leave the schema untouched.
         subscribed = client.base_subscription_status(binding['base_token'])
-        fields, _ = schema(client, binding['base_token'], binding['table_id'], binding)
+        if short_drama:
+            from .short_drama_native import task_schema
+            fields, _ = task_schema(client, binding)
+        else:
+            fields, _ = schema(client, binding['base_token'], binding['table_id'], binding)
         plan = {'project': project, 'context': context, 'existing': fields,
                 'missing': [key for key in REVIEW_FIELDS if key not in fields],
                 'subscription': 'registered' if subscribed else 'not_registered',
                 'writes_original_table': True, 'model_calls': 0,
                 'journal_sha256': fingerprint(old)}
+        if short_drama:
+            plan.update(workflow='short-drama', missing=[])
         return {'plan': plan, 'plan_sha256': fingerprint(plan)}
 
     def enable(self, admin, project, expected_plan):
@@ -106,7 +113,8 @@ class NativeSync:
                 save(db, config_key(project), old)
         client = self.client(context)
         binding = {'fields': target['fields'], **target}
-        for logical, (name, kind) in REVIEW_FIELDS.items():
+        drama = prepared['plan'].get('workflow') == 'short-drama'
+        for logical, (name, kind) in (() if drama else REVIEW_FIELDS.items()):
             found, names = schema(client, target['base_token'], target['table_id'], binding)
             if logical not in found:
                 with self.store.connect() as db:
@@ -125,8 +133,14 @@ class NativeSync:
                 current = meta(db, config_key(project))
                 current['steps'][logical] = {'status': 'done', 'field_id': found[logical]}
                 save(db, config_key(project), current)
-        found, names = schema(client, target['base_token'], target['table_id'], binding)
-        if set(found) != set(REVIEW_FIELDS): raise RuntimeFault('FEISHU_NATIVE_SCHEMA_INCOMPLETE')
+        if drama:
+            from .short_drama_native import task_schema
+            found, names = task_schema(client, binding)
+            if found != prepared['plan']['existing']:
+                raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
+        else:
+            found, names = schema(client, target['base_token'], target['table_id'], binding)
+            if set(found) != set(REVIEW_FIELDS): raise RuntimeFault('FEISHU_NATIVE_SCHEMA_INCOMPLETE')
         # Subscription is a distinct, non-idempotent external operation. A
         # lost response leaves an attention state instead of auto-submitting.
         with self.store.connect() as db:
@@ -148,6 +162,8 @@ class NativeSync:
         with self.store.connect() as db:
             self.store.authorize(db, admin, 'admin')
             current = meta(db, config_key(project))
+            if drama:
+                current['workflow'] = 'short-drama'
             current.update(enabled=True, fields=found, names=names)
             save(db, config_key(project), current)
             self.store.audit(db, actor, 'feishu_native_review_enabled', project)

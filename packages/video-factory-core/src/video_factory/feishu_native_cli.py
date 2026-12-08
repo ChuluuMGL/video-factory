@@ -50,7 +50,9 @@ def cli(args):
         if args.action=='status': result=call('status')
         else:
             plan=call('plan')
-            write('将在原飞书任务表补充状态、审核版本、脚本摘要、审核意见、视频摘要和视频附件字段，并订阅该 Base 的变更事件。')
+            if plan['plan'].get('workflow') == 'short-drama':
+                write('将核对短剧任务表字段并订阅该 Base 的审核变更。')
+            else: write('将在原飞书任务表补充状态、审核版本、脚本摘要、审核意见、视频摘要和视频附件字段，并订阅该 Base 的变更事件。')
             write('目标 Base：'+plan['plan']['context']['target']['base_token'])
             write('该应用必须专供本项目事件接收，不得与其他机器人或长连接客户端共用。')
             write('需先给本项目飞书应用授予目标 Base 管理/编辑权限，并开通应用身份和用户身份的 bitable:app、应用身份的 docs:event:subscribe。')

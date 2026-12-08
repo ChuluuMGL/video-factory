@@ -116,6 +116,9 @@ def dispatch_with_results(store, token, project, master_key, media_root, *,
             board_writeback = flush(store, project, native, native_config, lambda db: authorize(db, token, project))
         except RuntimeFault:
             board_writeback = {'status': 'attention_required', 'automatic_resubmit': False}
+    if native_context and native_config.get('workflow') == 'short-drama':
+        return {'project': project, 'native_review': native_review, 'workbench_writeback': board_writeback,
+                'provider_requests': 0, 'automatic_resubmit': False}
     result = dispatch_one(store, token, project, master_key, media_root,
                           after=after, on_selected=on_selected)
     result['native_review'] = native_review

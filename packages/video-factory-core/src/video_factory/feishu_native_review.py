@@ -109,6 +109,11 @@ class NativeReview:
             for action in actions:
                 if not isinstance(action, dict): raise RuntimeFault('FEISHU_EVENT_ACTIONS_INVALID')
                 resource(action.get('record_id'), 'rec')
+                if config.get('workflow') == 'short-drama':
+                    from .short_drama_native import reduce_action
+                    reduced['header']['create_time'] = header.get('create_time')
+                    reduced['event']['action_list'].append(reduce_action(action, config))
+                    continue
                 reduced['event']['action_list'].append({
                     'record_id': action['record_id'], 'action': action.get('action'),
                     **{side: [item for item in action.get(side, []) if item.get('field_id') == config['fields']['status']]
@@ -134,7 +139,7 @@ class NativeReview:
             try: result = self.consume_verified(project, value['event'])
             except RuntimeFault as error:
                 if str(error) in ('FEISHU_EVENT_SCOPE_DENIED','FEISHU_NATIVE_REVIEW_DISABLED'): continue
-                if str(error) in FINAL_DENIALS:
+                if str(error) in FINAL_DENIALS or str(error).startswith('SHORT_DRAMA_'):
                     with self.store.connect() as db:
                         current = meta(db,key)
                         if current != value: raise RuntimeFault('FEISHU_EVENT_QUEUE_CHANGED')
@@ -181,6 +186,9 @@ class NativeReview:
         if not isinstance(actions, list) or not 1 <= len(actions) <= 100:
             raise RuntimeFault('FEISHU_EVENT_ACTIONS_INVALID')
         client = self.client_factory(config['app_id'])
+        if config.get('workflow') == 'short-drama':
+            from .short_drama_native import consume
+            return consume(self.store, project, config, binding, header, operator, actions, client)
         option_names = None
         results = []
         for action in actions:

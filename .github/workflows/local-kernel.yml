@@ -53,6 +53,10 @@ jobs:
           python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_workflow.py' -v
           python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_review_bundle.py' -v
           python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_feishu.py' -v
+      - name: Exercise short-drama Setup, authenticated reviews, optional media and music contracts
+        run: |
+          python -m pip install "Pillow==11.3.0" "imageio-ffmpeg==0.6.0"
+          python -m unittest discover -s packages/video-factory-core/tests -p 'test_short_drama_integration.py' -v
       - name: Exercise delegated script plans and original-row fences
         run: python -m unittest discover -s packages/video-factory-core/tests -p 'test_agent_script_plans.py' -v
       - name: Exercise local Feishu writeback recovery and receiver authority
