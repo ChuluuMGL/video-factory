@@ -133,6 +133,8 @@ class GateRoundTrip(unittest.TestCase):
     def test_wrong_role_stale_version_and_lost_response(self):
         self.configure()
         self.assertIn({'denied':'SHORT_DRAMA_UNAUTHORIZED_REVIEWER'},self.decision('ou_video'))
+        self.assertIn({'denied':'SHORT_DRAMA_REJECTION_NEEDS_FEEDBACK'}, self.decision('ou_owner','退回修改'))
+        self.assertEqual(self.fields['审核结论'],'待审核')
         self.fields['审核意见'] = 'Revise the opening.'
         self.event('record_edited','ou_owner','status','退回修改')
         update = self.remote.update_record

@@ -150,8 +150,6 @@ def consume(store, project, config, binding, header, operator, actions, client):
                 if (change[1] != row['status'] or change[0] != state.decision or
                         state.current_stage not in STAGE_IDS or change[0] not in (DECISION_PENDING, DECISION_STALE, DECISION_REJECTED)):
                     raise RuntimeFault('SHORT_DRAMA_REVIEW_TARGET_CHANGED')
-                if row['status'] == DECISION_REJECTED and not row['feedback'].strip():
-                    raise RuntimeFault('FEISHU_REVIEW_FEEDBACK_REQUIRED')
                 members = binding['video_reviewers' if state.current_stage in STAGE_IDS[-2:] else 'script_reviewers']
                 event = GateReviewEvent('approve' if row['status'] == DECISION_APPROVED else 'reject',
                                         state.current_stage, operator, tuple(members), state.revision, row['feedback'])
