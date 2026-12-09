@@ -62,6 +62,9 @@ def pending_edits(db, project):
 
 
 def flush(store, project, native, config, authorization):
+    if config.get('workflow') == 'short-drama':
+        from .short_drama_native import flush_gate
+        return flush_gate(store, project, native, config, authorization)
     with store.connect() as db:
         authorization(db)
         pending = next(((key, item) for key, item in board_items(db, project)

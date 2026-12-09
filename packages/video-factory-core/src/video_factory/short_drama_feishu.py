@@ -21,6 +21,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
+import math
+from .runtime_store import RuntimeFault, fingerprint
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -538,12 +540,12 @@ def plan_bgm_track(request: Mapping[str, Any], *, base_dir: Path | None = None) 
             "BGM_UNATTENDED_API_REQUIRED",
             "Automated BGM requires an official unattended API profile (no web scraping or CAPTCHA flows)",
         )
-    if not bool(request.get("commercial_rights_cleared", False)):
+    if request.get("commercial_rights_cleared") is not True:
         raise ShortDramaFeishuError(
             "BGM_RIGHTS_NOT_CLEARED",
             "Official BGM API profile must declare commercial_rights_cleared=true",
         )
-    if not bool(request.get("force_instrumental", False)):
+    if request.get("force_instrumental") is not True:
         raise ShortDramaFeishuError(
             "BGM_VOCALS_NOT_ALLOWED_UNDER_DIALOGUE",
             "Short-drama commercial BGM must enforce force_instrumental=true so vocals do not collide with dialogue",
@@ -578,7 +580,7 @@ def plan_bgm_track(request: Mapping[str, Any], *, base_dir: Path | None = None) 
 
     estimated_cost = float(request.get("estimated_cost_cny", 0.0))
     budget_cap = float(request.get("budget_cap_cny", 30.0))
-    if estimated_cost < 0 or estimated_cost > budget_cap:
+    if not (math.isfinite(estimated_cost) and math.isfinite(budget_cap) and 0 <= estimated_cost <= budget_cap):
         raise ShortDramaFeishuError(
             "BGM_BUDGET_EXCEEDED",
             f"Estimated BGM cost {estimated_cost:.2f} exceeds cap {budget_cap:.2f}",
@@ -620,6 +622,22 @@ def register(subparsers: Any) -> None:
     b.add_argument("--request", type=Path, required=True)
 
 
+    render = sub.add_parser("render-bgm", help="execute one approved music plan or copy operator audio")
+    render.add_argument("--request", type=Path, required=True)
+    render.add_argument("--out-dir", type=Path, required=True)
+    render.add_argument("--approve-plan")
+    render.add_argument("--key-file", type=Path)
+    evidence = sub.add_parser("record-evidence", help="record separate host-authorized gate prerequisites")
+    for arg in ("project", "record", "stage"):
+        evidence.add_argument("--" + arg, required=True)
+    evidence.add_argument("--revision", type=int, required=True)
+    evidence.add_argument("--root", type=Path, required=True)
+    evidence.add_argument("--admin-token-file", type=Path, required=True)
+    evidence.add_argument("--action", choices=("lock-scale","verify-bundle","authorize_billing","approve_pilot"), required=True)
+    evidence.add_argument("--bundle-sha256", default="")
+    evidence.add_argument("--quoted-cny", type=float)
+
+
 def cli(args: Any) -> int:
     """Execute `vfctl short-drama-feishu`."""
     try:
@@ -642,13 +660,31 @@ def cli(args: Any) -> int:
             }
             print(json.dumps(out, ensure_ascii=False, sort_keys=True))
             return 0
+        if args.feishu_sd_action == "record-evidence":
+            from .postgres_store import selected_store
+            from .runtime_cli import secret_input
+            from .short_drama_native import record_evidence
+            receipt = record_evidence(selected_store()(args.root), secret_input(args.admin_token_file, ""),
+                                      args.project, args.record, args.revision, args.stage, args.action,
+                                      digest=args.bundle_sha256, cost=args.quoted_cny)
+            print(json.dumps(receipt))
+            return 0
+        if args.feishu_sd_action == "render-bgm":
+            from .runtime_cli import secret_input
+            from .short_drama_music import render
+            request = json.loads(args.request.read_text())
+            receipt = render(request, args.request.parent, args.out_dir, args.approve_plan,
+                             lambda: secret_input(args.key_file, "") if args.key_file else "")
+            print(json.dumps(receipt))
+            return 0
         if args.feishu_sd_action == "plan-bgm":
             req = json.loads(args.request.read_text(encoding="utf-8"))
             receipt = plan_bgm_track(req, base_dir=args.request.parent)
+            receipt["plan_sha256"] = fingerprint(receipt)
             print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
             return 0
         raise ShortDramaFeishuError("SHORT_DRAMA_UNKNOWN_ACTION", str(args.feishu_sd_action))
-    except (ShortDramaFeishuError, OSError, KeyError, ValueError, json.JSONDecodeError) as err:
+    except (ShortDramaFeishuError, RuntimeFault, OSError, KeyError, ValueError, json.JSONDecodeError) as err:
         code = err.code if isinstance(err, ShortDramaFeishuError) else "SHORT_DRAMA_FEISHU_CLI_ERROR"
         print(json.dumps({"error": code, "detail": str(err)}, ensure_ascii=False, sort_keys=True))
         return 2

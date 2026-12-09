@@ -351,6 +351,14 @@ jobs:
           python3 .github/scripts/safe-ci.py cloud-check-200 <<'VF_CI_SCRIPT'
           python .github/scripts/stage-public-release.py
           VF_CI_SCRIPT
+      - name: Retain fixed install candidate for independent acceptance
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feat/short-drama-')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: install-candidate-${{ github.event.pull_request.head.sha }}
+          path: public-release/
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve verified candidate as a draft release
         if: github.repository == 'ChuluuMGL/video-factory' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.create_draft == true
         env:

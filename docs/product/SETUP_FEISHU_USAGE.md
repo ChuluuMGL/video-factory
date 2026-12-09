@@ -88,3 +88,25 @@ Setup 指定的脚本审核人只可审核脚本，视频审核人只可审核�
 连接成功后，使用 [飞书任务手册](FEISHU_BRIDGE.md) 的 `prepare-import/import`、`prepare-review/review` 演练任务。连接本身不创建任务、不写飞书、不提交模型，也不代表员工已看过视频。恢复/升级会暂停旧绑定；管理员重新检查名单、plan/apply 后才恢复。
 
 当前云端测试使用模拟飞书 HTTP、真实 SQLite/PostgreSQL 和独立 CLI 进程；真实飞书接入有历史实测；不同人员权限、非作者客户验收与完整业务仍须单独验证。
+
+## 短剧三表候选
+
+建新 Base 的 Setup 完成后，用 `vfctl setup-feishu configure --workflow short-drama --session CONNECTION --setup-session SETUP` 选择短剧流程。继续原有的 configure 问答、plan 和指定计划摘要的 apply。测试和正式模式都创建空的品牌与 SKU 资产表、演员与声卡库表、短剧生产任务表。重开同一连接草稿沿用已选流程。管理员按现有 feishu-review 流程启用专用应用订阅，再由提交人在任务表填任务编号、SKU 编号与剧本摘要。
+
+每条任务的六关共用一条记录。员工在表内选择通过或退回修改，退回时需填审核意见。前四关使用脚本审核人，后两关使用视频审核人。系统回读原行，用事件操作者的 open_id、当前关卡、版本与指纹核验后回写。修订剧本会重开第一关。替换本关审片材料会重开本关。请等当前版本写回后再审下一步。写入结果不明确时先查目标行和主机日志中的回执状态。
+
+执行主机管理员使用 `vfctl short-drama-feishu record-evidence --root STATE --admin-token-file TOKEN --project PROJECT --record RECORD --stage STAGE --revision N --action ACTION`。第三关核对比例图后选择 `lock-scale`。第五关独立记录 `authorize_billing --quoted-cny AMOUNT` 和试拍验收 `approve_pilot`。第六关实审三张体检图和档案后，用 `verify-bundle --bundle-sha256 DIGEST` 记录该版 HTML 摘要。审核消费者的供应商提交次数始终为零。
+
+### 执行主机审片
+
+在执行主机安装 Pillow，并把 ffmpeg 放入 PATH。用 `vfctl short-drama-review audit-master --manifest REVIEW.json --sequence SEQUENCE.json --fps 24 --master FINAL.mp4 --before-grade BEFORE.mp4 --out-dir NEW_DIR` 一次生成三张 JPEG、8 MiB 以内的自包含 HTML 及回执。调色前后母版须共享时间轴。只有最终母版时省略 --before-grade，并在每个 grade_samples 条目指定同场景标杆 reference_frame；此时图上明确标注 Reference。sequence 的切点与 plan-cuts 共用逐帧算法。为每个场景指定中性灰取样区，为每个商品露出（含最终包装）指定色块区，归一化坐标顺序为左、上、右、下。例如：
+
+```json
+{"sequence":[{"master_start_frame":0,"frames":24},{"master_start_frame":24,"frames":24}],
+ "grade_samples":[{"frame":12,"roi":[0.1,0.2,0.2,0.3]}],
+ "sku_samples":[{"frame":36,"roi":[0.4,0.4,0.5,0.5]}]}
+```
+
+### 配乐
+
+先用 `vfctl short-drama-feishu plan-bgm --request REQUEST.json` 审预算、时长、情绪转折、纯器乐要求和权利声明。官方适配器配置为 `provider_profile=elevenlabs_music`，运营人需核对所用账户的商用授权。`render-bgm --request REQUEST.json --out-dir JOB --approve-plan HASH --key-file KEY` 使用相同的 short-drama-feishu 命令前缀，按确认摘要单次提交。固定 JOB 保存提交意图和结果；响应不明时保留 JOB 供人工对账。同一计划的已完成结果可复用。人工配乐选择 `mode=user_override_bgm` 并提供 `override_audio_path`，直接执行 render-bgm，费用为零。供应商请求字段见 [官方 Compose music API](https://elevenlabs.io/docs/api-reference/music/compose)。

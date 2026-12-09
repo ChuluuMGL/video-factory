@@ -58,12 +58,13 @@ click('prepare', async () => {
       '脚本审核人：'+p.script_reviewer+' / 视频审核人：'+p.video_reviewer,
       '新 Base：'+s.base.name, '位置：'+(s.base.folder_token || '当前用户云空间根目录'),
       '用途：'+(s.workspace_kind === 'test' ? '测试' : '正式'),
+      ...(s.workflow === 'short-drama' ? s.tables.map(t => t.table_name+' / '+t.fields.map(f => f.field_name).join('、')) : [
       '任务表：'+s.task_table_name+' / 字段：'+Object.values(s.task_fields).join('、'),
       '商品表：'+s.product_table_name+' / 字段：'+s.product_fields.join('、'),
       '将初始化 '+s.product_rows.length+' 条商品、'+s.test_rows.length+' 条测试任务。',
-      '已完成步骤：'+(p.completed_steps.join('、') || '无'),
       '', '商品资料', ...s.product_rows.map(r=>JSON.stringify(r)),
-      '', '测试任务', ...s.test_rows.map(r=>JSON.stringify(r))
+      '', '测试任务', ...s.test_rows.map(r=>JSON.stringify(r))]),
+      '已完成步骤：'+(p.completed_steps.join('、') || '无')
     ].join('\n');
     $('write-summary').textContent = '确认后将创建工作区并写入以上内容，随后核验字段、记录和绑定。不会调用模型或更改其他 Base。';
     $('commit').textContent = '确认创建或继续初始化';

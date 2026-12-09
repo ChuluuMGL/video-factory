@@ -780,9 +780,10 @@ def write_review_bundle(
     out_dir: Path,
     *,
     max_html_bytes: int = DEFAULT_MAX_HTML_BYTES,
+    spec: ReviewBundleSpec | None = None,
 ) -> dict[str, Any]:
     """Compile review.html and review_bundle_receipt.json into out_dir."""
-    spec = load_spec_from_manifest(manifest_path)
+    spec = spec or load_spec_from_manifest(manifest_path)
     html_doc, receipt = build_feishu_review_html(spec, max_html_bytes=max_html_bytes)
     out_dir.mkdir(parents=True, exist_ok=True)
     html_path = out_dir / "review.html"
@@ -809,6 +810,12 @@ def register(subparsers: Any) -> None:
     b.add_argument("--out-dir", type=Path, required=True)
     b.add_argument("--max-mb", type=float, default=8.0)
 
+    sheets = sub.add_parser("audit-master", help="extract three audit sheets and compile the review HTML")
+    for arg in ("manifest", "sequence", "master", "out-dir"):
+        sheets.add_argument("--"+arg, type=Path, required=True)
+    sheets.add_argument("--before-grade", type=Path, help="optional frame-aligned pre-grade master")
+    sheets.add_argument("--fps", type=int, default=24)
+
     p = sub.add_parser("plan-cuts", help="compute deterministic OUT[n] | IN[n+1] cut-boundary frames")
     p.add_argument("--sequence", type=Path, required=True)
     p.add_argument("--fps", type=int, default=24)
@@ -817,6 +824,11 @@ def register(subparsers: Any) -> None:
 def cli(args: Any) -> int:
     """Execute `vfctl short-drama-review`."""
     try:
+        if args.review_action == "audit-master":
+            from .short_drama_sheets import render_sheets
+            print(json.dumps(render_sheets(args.manifest, args.sequence, args.master, args.before_grade,
+                                           args.out_dir, fps=args.fps), ensure_ascii=False))
+            return 0
         if args.review_action == "build":
             max_bytes = int(max(0.1, float(args.max_mb)) * 1024 * 1024)
             receipt = write_review_bundle(args.manifest, args.out_dir, max_html_bytes=max_bytes)

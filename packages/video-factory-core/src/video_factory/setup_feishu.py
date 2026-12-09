@@ -58,13 +58,15 @@ def answer_value(field, value):
 
 
 def validate_draft(draft):
-    if (not isinstance(draft, dict) or set(draft) != {'schema', 'revision', 'setup', 'answers'}
+    if (not isinstance(draft, dict) or set(draft) - {'workflow'} != {'schema', 'revision', 'setup', 'answers'}
             or type(draft['schema']) is not int or draft['schema'] != 1
             or type(draft['revision']) is not int or draft['revision'] < 0
             or not isinstance(draft['answers'], dict)):
         raise SetupError('SETUP_FEISHU_SESSION_INVALID')
     validate_session(draft['setup'])
     source_plan(draft['setup'])
+    if 'workflow' in draft and (draft['workflow'] != 'short-drama' or not is_create(draft)):
+        raise SetupError('SETUP_SHORT_DRAMA_CREATE_REQUIRED')
     allowed = ({'workspace_kind', 'folder_token', 'submitters'} if is_create(draft)
                else {q[0] for q in QUESTIONS} | set(APP_SCOPED_REVIEWERS))
     if set(draft['answers']) - allowed: raise SetupError('SETUP_FEISHU_UNKNOWN_FIELD')
@@ -81,6 +83,8 @@ def describe(draft):
     questions = ((('workspace_kind', '新工作区用途：test 测试（两条测试任务） / production 正式（不放测试任务）', ''),
                   ('folder_token', '存放位置：输入飞书文件夹 Token，回车使用当前用户云空间根目录', ''),
                   QUESTIONS[-1]) if is_create(draft) else QUESTIONS)
+    if draft.get('workflow') == 'short-drama':
+        questions = (('workspace_kind', '短剧工作区用途：test 测试 / production 正式；创建三张空表', ''), *questions[1:])
     missing = [(key, label, prefix) for key, label, prefix in questions if key not in draft['answers']]
     question = None
     if missing:
@@ -106,15 +110,20 @@ class ConnectionSession(SessionStore):
         # Do not create/open a writable lock in the read-only /work mount.
         return self._read()
 
-    def start(self, source=None):
+    def start(self, source=None, *, workflow=None):
         source_plan(source)
         with self.locked():
             if self.path.exists() or self.path.is_symlink():
                 draft = self._read()
                 if source_plan(source)['plan_sha256'] != source_plan(draft['setup'])['plan_sha256']:
                     raise SetupError('SETUP_FEISHU_SOURCE_CHANGED_USE_NEW_SESSION')
+                if workflow and draft.get('workflow') != workflow:
+                    raise SetupError('SETUP_WORKFLOW_CHANGED_USE_NEW_SESSION')
                 return draft
             draft = {'schema': 1, 'revision': 0, 'setup': copy.deepcopy(source), 'answers': {}}
+            if workflow:
+                draft['workflow'] = workflow
+            validate_draft(draft)
             self._save(draft)
             return draft
 

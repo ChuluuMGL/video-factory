@@ -50,6 +50,8 @@ class ProvisionClient(FeishuClient):
     def create_table(self, base, name, fields):
         resource(base)
         def definition(field):
+            if isinstance(field, dict):
+                return field
             item = {'field_name': field if isinstance(field, str) else field[0],
                     'type': 1 if isinstance(field, str) else field[1]}
             if item['field_name'] == '状态' and item['type'] == 3:
@@ -90,6 +92,13 @@ def specification(draft):
     name = target if target.startswith(prefix) else prefix + target
     if len(name) > 240 or any(ord(c) < 32 for c in name):
         raise RuntimeFault('FEISHU_NEW_BASE_NAME_INVALID')
+    if draft.get('workflow') == 'short-drama':
+        from .short_drama_feishu import export_feishu_bitable_schema
+        base = {'name': name}
+        if draft['answers']['folder_token']:
+            base['folder_token'] = draft['answers']['folder_token']
+        return {'base': base, 'workflow': 'short-drama', 'tables': export_feishu_bitable_schema()['tables'],
+                'workspace_kind': draft['answers']['workspace_kind']}
     products = [dict(zip(PRODUCT_FIELDS, [p['sku_id'], p['name'], p['variant'], p['truth_source']]))
                 for p in project['products']]
     tasks = [{'任务编号': 'VF_TEST_'+str(i), 'SKU': project['products'][0]['sku_id'],
@@ -197,6 +206,30 @@ class Provisioner:
         # GET app does not expose folder_token; validate it in the create receipt.
         if app.get('name') != spec['base']['name']:
             raise RuntimeFault('FEISHU_PROVISION_BASE_CHANGED')
+        if spec.get('workflow') == 'short-drama':
+            from .short_drama_native import verify_table, TASK_NAMES
+            tables = {}
+            for table in spec['tables']:
+                table_id = step(table['table_key'], lambda _, t=table: client.create_table(
+                    base, t['table_name'], t['fields']))['table_id']
+                ids = verify_table(client, base, table_id, table)
+                tables[table['table_key']] = table_id
+                if table['table_key'] == 'short_drama_tasks':
+                    binding = binding_for(draft, base, table_id, {k: ids[v] for k, v in TASK_NAMES.items()})
+            with store.connect() as db:
+                if self.service.context(db, admin, draft) != context or meta(db, key) != journal:
+                    raise RuntimeFault('SETUP_FEISHU_CONTEXT_CHANGED')
+                journal['binding'] = binding
+                save(db, key, journal)
+                save(db, 'feishu:binding:'+context['project'], binding)
+                save(db, 'short-drama:tables:'+context['project'], tables)
+                for prefix in ('feishu:reconfirm:', 'setup:provision-recovery:'):
+                    db.execute('DELETE FROM meta WHERE key=?', (prefix+context['project'],))
+                store.audit(db, context['actor'], 'setup_short_drama_created_binding', context['project'])
+            return {'status': 'connection_binding_saved', 'created_base': base, 'project': context['project'],
+                    'table_ids': tables, 'field_schema_verified': True, 'business_ready': False,
+                    'reviewer_identity_acceptance': 'not_run', 'model_calls': 0,
+                    'feishu_writes': len(journal['steps'])-len(plan['completed_steps'])}
         products = step('product_table', lambda _: client.create_table(base, spec['product_table_name'], PRODUCT_FIELDS))['table_id']
         self.verify_fields(client, base, products, PRODUCT_FIELDS)
         product_records = step('products', lambda ticket: client.create_records(base, products, spec['product_rows'], ticket))

@@ -100,3 +100,7 @@ a41 的视频查询在 queued/running 时返回明确 pending 回执。查询失
 代客户安装、远程输入失效、旧服务器隔离、第三方平台身份核对或客户自己的 Codex 接管时，读取 [客户远程安装与接管](references/customer-remote.md)。沿用授权 SSH/API，先盘点既有网站与数据库。使用 [交接模板](references/handoff.md) 给客户保存准确运行版本、目录、入口、启用状态和待验步骤；不把官网或常驻员工网页当作飞书日常入口。
 
 源码候选新增 `seedance-novai`，仅对应核实过的 `https://xinghezhiyun.com` 企业版，独立凭据且 `auto_asset=false`；只读认证通过，真实生成闭环未验。`portable_catalog.py` 提供单 SKU 快照模块，尚未接入 `welcome` 的自动建表与事件分发。两项均不在 a41 固定包，不向旧安装器虚构可用命令。详细范围见 `docs/product/CUSTOMER_DEPLOYMENT_LESSONS.md`。
+
+## 短剧三表候选
+
+新建短剧工作区时在连接草稿首次 configure 加 `--workflow short-drama`，复用 plan/apply 和审核订阅流程。按 `docs/product/SETUP_FEISHU_USAGE.md` 绑定审核人并在执行主机准备三张审片图。费用授权与每次供应商提交单独核对。
