@@ -350,6 +350,56 @@ class ShortDramaFeishuTests(unittest.TestCase):
             self.assertEqual(res3["mode"], "user_override_bgm")
             self.assertEqual(res3["paid_model_calls"], 0)
 
+            script_req = root / "script.json"
+            script_req.write_text(
+                json.dumps(
+                    {
+                        "task_id": "ALPHA-20261212-001",
+                        "sku_id": "SKU-SYNTH-01",
+                        "provider": "Gemini",
+                        "creative_brief": "Synthetic office comedy reversal highlighting portable packaging.",
+                        "sku_facts": {
+                            "product_name": "Synthetic Fizz Bottle",
+                            "category_and_size": "Food supplement, 60 tablets",
+                            "selling_points_and_forbidden_words": "Portable amber bottle; no medical claims",
+                        },
+                        "target_duration_sec": 35,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            buf4 = io.StringIO()
+            with patch("sys.stdout", buf4):
+                rc4 = vf_cli.main(["short-drama-feishu", "plan-script", "--request", str(script_req)])
+            self.assertEqual(rc4, 0)
+            res4 = json.loads(buf4.getvalue())
+            self.assertEqual(res4["provider"], "gemini")
+            self.assertEqual(res4["paid_model_calls"], 0)
+            self.assertEqual(len(res4["plan_sha256"]), 64)
+
+    def test_schema_supports_auto_number_linked_sku_and_isolated_project_table(self) -> None:
+        schema = export_feishu_bitable_schema(
+            project_prefix="ALPHA",
+            task_table_name="短剧任务表 · 示例项目A",
+            sku_table_id="tblSkuSynthetic01",
+        )
+        self.assertEqual(schema["project_prefix"], "ALPHA")
+        self.assertEqual(schema["script_models"], ["DeepSeek", "Gemini"])
+        task_table = schema["tables"][2]
+        self.assertEqual(task_table["table_name"], "短剧任务表 · 示例项目A")
+        by_name = {f["field_name"]: f for f in task_table["fields"]}
+        self.assertEqual(by_name["任务编号"]["type"], 1005)
+        self.assertEqual(by_name["任务编号"]["property"]["auto_serial"]["options"][0]["value"], "ALPHA-")
+        self.assertEqual(by_name["SKU编号"]["type"], 18)
+        self.assertEqual(by_name["SKU编号"]["property"]["table_id"], "tblSkuSynthetic01")
+        self.assertFalse(by_name["SKU编号"]["property"]["multiple"])
+        self.assertIn("创意Brief", by_name)
+        self.assertEqual([o["name"] for o in by_name["脚本模型"]["property"]["options"]], ["DeepSeek", "Gemini"])
+
+        with self.assertRaises(ShortDramaFeishuError) as ctx:
+            export_feishu_bitable_schema(project_prefix="BAD-PREFIX!")
+        self.assertEqual(ctx.exception.code, "SHORT_DRAMA_INVALID_PROJECT_PREFIX")
+
 
 if __name__ == "__main__":
     unittest.main()

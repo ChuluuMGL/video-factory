@@ -148,6 +148,43 @@ class GateRoundTrip(unittest.TestCase):
         self.fields['当前审核版本']='r1'
         self.assertEqual(self.event('record_edited','ou_owner','status','通过')['status'],'denied')
 
+    def test_new_row_accepts_default_stage_and_linked_sku_but_blocks_forged_approval(self):
+        self.configure()
+        # Provisioned task table links SKU编号 to brand_sku_assets and uses auto_number for 任务编号.
+        task_fields = {f['field_name']: f for f in self.remote.tables[self.table]}
+        self.assertEqual(task_fields['任务编号']['type'], 1005)
+        self.assertEqual(task_fields['SKU编号']['type'], 18)
+        # Feishu UI often pre-fills default pending status + stage 1 on record_added,
+        # and returns linked SKU cells as dict/list payloads.
+        self.rid = 'recSyntheticLinked'
+        self.remote.rows[self.rid] = {
+            'fields': {
+                '任务编号': 'SD-20261212-002',
+                'SKU编号': [{'text': 'SKU-SYNTH-02', 'text_arr': ['SKU-SYNTH-02'], 'record_ids': ['recSku02']}],
+                '审核阶段': '第 1 关：定剧本',
+                '审核结论': '待审核',
+                '创意Brief': 'Synthetic brief focusing on tactile macro opening.',
+                '脚本模型': 'DeepSeek',
+            }
+        }
+        result = self.event('record_added', 'ou_owner')
+        self.assertEqual(result['status'], 'processed')
+        self.assertEqual(self.commit()['status'], 'synced')
+        self.assertEqual(self.fields['当前审核版本'], 'r1')
+        self.assertTrue(self.fields['复审指纹'])
+
+        # Forged pre-approved row on insert must still be denied.
+        self.rid = 'recSyntheticForged'
+        self.remote.rows[self.rid] = {
+            'fields': {
+                '任务编号': 'SD-20261212-003',
+                'SKU编号': 'SKU-SYNTH-03',
+                '审核阶段': '第 1 关：定剧本',
+                '审核结论': '通过',
+            }
+        }
+        self.assertEqual(self.event('record_added', 'ou_owner')['status'], 'denied')
+
 
 class HostTools(unittest.TestCase):
     def test_music_plan_authority_override_and_unknown_result(self):
@@ -227,3 +264,81 @@ class HostTools(unittest.TestCase):
             self.assertEqual(len(single['embedded_images']), 3)
             for name in ('cut_boundary_contact_sheet','scene_grade_comparison','sku_color_swatch_strip'):
                 with Image.open(out/(name+'.jpg')) as im: im.verify()
+
+    def test_pluggable_deepseek_and_gemini_scriptwriter_contracts(self):
+        from unittest.mock import MagicMock
+        from video_factory.short_drama_script import (
+            call_deepseek,
+            call_gemini,
+            plan_short_drama_script,
+            render_short_drama_script,
+        )
+
+        req_ds = {
+            'task_id': 'SYNTH-20261212-001',
+            'sku_id': 'SKU-SYNTH-01',
+            'provider': 'DeepSeek',
+            'creative_brief': 'Fast-paced commuter comedy; reveal bottle naturally inside tote bag.',
+            'sku_facts': {
+                'brand_name': 'Synthetic Lab',
+                'product_name': 'Synthetic Vita Tablets',
+                'category_and_size': 'Sports nutrition food, 60 tablets',
+                'selling_points_and_forbidden_words': 'Amber glass bottle; no medical claims',
+            },
+            'target_duration_sec': 35,
+        }
+        plan_ds = plan_short_drama_script(req_ds)
+        self.assertEqual(plan_ds['provider'], 'deepseek')
+        self.assertEqual(plan_ds['model'], 'deepseek-chat')
+        self.assertEqual(plan_ds['paid_model_calls'], 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            key = Mock(return_value='synthetic-key')
+            provider = Mock(return_value=('# Synthetic Script\nBeat 1: visual hook.', 'req-synth-1'))
+            with self.assertRaises(RuntimeFault):
+                render_short_drama_script(req_ds, root / 'ds', 'wrong-sha', key, {'deepseek': provider})
+            provider.assert_not_called()
+            first = render_short_drama_script(req_ds, root / 'ds', plan_ds['plan_sha256'], key, {'deepseek': provider})
+            second = render_short_drama_script(req_ds, root / 'ds', plan_ds['plan_sha256'], key, {'deepseek': provider})
+            self.assertEqual(first, second)
+            self.assertEqual(first['paid_model_calls'], 1)
+            provider.assert_called_once()
+
+            provider.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                render_short_drama_script(req_ds, root / 'ds_fail', plan_ds['plan_sha256'], key, {'deepseek': provider})
+            with self.assertRaises(FileExistsError):
+                render_short_drama_script(req_ds, root / 'ds_fail', plan_ds['plan_sha256'], key, {'deepseek': provider})
+
+        # Verify DeepSeek and Gemini official HTTP wire formats without network calls.
+        ds_opener = Mock()
+        ds_resp = MagicMock(status=200)
+        ds_resp.read.return_value = json.dumps({
+            'id': 'chatcmpl-synth',
+            'choices': [{'finish_reason': 'stop', 'message': {'content': 'Synthetic DS script'}}],
+        }).encode()
+        ds_opener.open.return_value = MagicMock()
+        ds_opener.open.return_value.__enter__.return_value = ds_resp
+        with patch('video_factory.short_drama_script.build_opener', return_value=ds_opener):
+            text, rid = call_deepseek(plan_ds, 'synthetic-ds-key')
+        self.assertEqual((text, rid), ('Synthetic DS script', 'chatcmpl-synth'))
+        ds_req = ds_opener.open.call_args.args[0]
+        self.assertEqual(ds_req.host, 'api.deepseek.com')
+        self.assertEqual(ds_req.get_header('Authorization'), 'Bearer synthetic-ds-key')
+
+        plan_gm = plan_short_drama_script({**req_ds, 'provider': 'Gemini', 'model': 'gemini-2.5-pro'})
+        gm_opener = Mock()
+        gm_resp = MagicMock(status=200)
+        gm_resp.read.return_value = json.dumps({
+            'responseId': 'resp-synth-gm',
+            'candidates': [{'content': {'parts': [{'text': 'Synthetic Gemini script'}]}}],
+        }).encode()
+        gm_opener.open.return_value = MagicMock()
+        gm_opener.open.return_value.__enter__.return_value = gm_resp
+        with patch('video_factory.short_drama_script.build_opener', return_value=gm_opener):
+            g_text, g_rid = call_gemini(plan_gm, 'synthetic-gm-key')
+        self.assertEqual((g_text, g_rid), ('Synthetic Gemini script', 'resp-synth-gm'))
+        gm_req = gm_opener.open.call_args.args[0]
+        self.assertEqual(gm_req.host, 'generativelanguage.googleapis.com')
+        self.assertEqual(gm_req.get_header('X-goog-api-key'), 'synthetic-gm-key')
