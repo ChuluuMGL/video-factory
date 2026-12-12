@@ -184,25 +184,48 @@ def export_feishu_bitable_schema(
         {
             "table_key": "short_drama_tasks",
             "table_name": clean_table_name,
-            "primary_key": "任务编号",
-            "fields": [
-                task_id_field,
-                sku_field,
-                {"field_name": "创意Brief", "type": _FEISHU_TEXT},
-                _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
-                {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
-                _single_select_field("审核阶段", stage_select_options),
-                _single_select_field("审核结论", DECISION_OPTIONS),
-                {"field_name": "审核意见", "type": _FEISHU_TEXT},
-                {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
-                {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
-                {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
-                {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
-                {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
-                _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
-                {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
-                {"field_name": "复审指纹", "type": _FEISHU_TEXT},
-            ],
+            # Feishu Bitable forbids Auto Number (1005) as the index (first) column;
+            # keep 创意Brief (Text) as index when auto-number is enabled.
+            "primary_key": "创意Brief" if use_auto_number else "任务编号",
+            "fields": (
+                [
+                    {"field_name": "创意Brief", "type": _FEISHU_TEXT},
+                    task_id_field,
+                    sku_field,
+                    _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
+                    {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
+                    _single_select_field("审核阶段", stage_select_options),
+                    _single_select_field("审核结论", DECISION_OPTIONS),
+                    {"field_name": "审核意见", "type": _FEISHU_TEXT},
+                    {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
+                    {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
+                    {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
+                    _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
+                    {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+                ]
+                if use_auto_number
+                else [
+                    task_id_field,
+                    sku_field,
+                    {"field_name": "创意Brief", "type": _FEISHU_TEXT},
+                    _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
+                    {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
+                    _single_select_field("审核阶段", stage_select_options),
+                    _single_select_field("审核结论", DECISION_OPTIONS),
+                    {"field_name": "审核意见", "type": _FEISHU_TEXT},
+                    {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
+                    {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
+                    {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
+                    _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
+                    {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+                ]
+            ),
         },
     ]
 

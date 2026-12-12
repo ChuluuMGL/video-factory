@@ -387,6 +387,9 @@ class ShortDramaFeishuTests(unittest.TestCase):
         self.assertEqual(schema["script_models"], ["DeepSeek", "Gemini"])
         task_table = schema["tables"][2]
         self.assertEqual(task_table["table_name"], "短剧任务表 · 示例项目A")
+        self.assertEqual(task_table["primary_key"], "创意Brief")
+        self.assertEqual(task_table["fields"][0]["field_name"], "创意Brief")
+        self.assertEqual(task_table["fields"][0]["type"], 1)
         by_name = {f["field_name"]: f for f in task_table["fields"]}
         self.assertEqual(by_name["任务编号"]["type"], 1005)
         self.assertEqual(by_name["任务编号"]["property"]["auto_serial"]["options"][0]["value"], "ALPHA-")

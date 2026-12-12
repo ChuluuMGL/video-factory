@@ -150,17 +150,21 @@ class GateRoundTrip(unittest.TestCase):
 
     def test_new_row_accepts_default_stage_and_linked_sku_but_blocks_forged_approval(self):
         self.configure()
-        # Provisioned task table links SKU编号 to brand_sku_assets and uses auto_number for 任务编号.
+        # Provisioned task table puts 创意Brief (Text) as index column so Feishu
+        # accepts Auto Number (1005) on 任务编号, and links SKU编号 (18) to brand_sku_assets.
+        self.assertEqual(self.remote.tables[self.table][0]['field_name'], '创意Brief')
+        self.assertEqual(self.remote.tables[self.table][0]['type'], 1)
         task_fields = {f['field_name']: f for f in self.remote.tables[self.table]}
         self.assertEqual(task_fields['任务编号']['type'], 1005)
         self.assertEqual(task_fields['SKU编号']['type'], 18)
-        # Feishu UI often pre-fills default pending status + stage 1 on record_added,
-        # and returns linked SKU cells as dict/list payloads.
+        # Feishu API can return a link cell with only record_ids (no display text);
+        # resolve the canonical SKU编号 from the linked brand_sku_assets table.
+        self.remote.rows['recSku02'] = {'fields': {'SKU编号': 'SKU-SYNTH-02'}}
         self.rid = 'recSyntheticLinked'
         self.remote.rows[self.rid] = {
             'fields': {
                 '任务编号': 'SD-20261212-002',
-                'SKU编号': [{'text': 'SKU-SYNTH-02', 'text_arr': ['SKU-SYNTH-02'], 'record_ids': ['recSku02']}],
+                'SKU编号': {'link_record_ids': ['recSku02']},
                 '审核阶段': '第 1 关：定剧本',
                 '审核结论': '待审核',
                 '创意Brief': 'Synthetic brief focusing on tactile macro opening.',
@@ -172,6 +176,22 @@ class GateRoundTrip(unittest.TestCase):
         self.assertEqual(self.commit()['status'], 'synced')
         self.assertEqual(self.fields['当前审核版本'], 'r1')
         self.assertTrue(self.fields['复审指纹'])
+        with self.store.connect() as db:
+            saved_state = meta(db, row_key(self.project, self.rid))['state']
+        self.assertEqual(saved_state['sku_id'], 'SKU-SYNTH-02')
+
+        # Also verify list-of-dicts link form with record_ids and no text.
+        self.rid = 'recSyntheticLinkedList'
+        self.remote.rows[self.rid] = {
+            'fields': {
+                '任务编号': 'SD-20261212-002B',
+                'SKU编号': [{'record_ids': ['recSku02']}],
+                '审核阶段': '第 1 关：定剧本',
+                '审核结论': '待审核',
+            }
+        }
+        self.assertEqual(self.event('record_added', 'ou_owner')['status'], 'processed')
+        self.assertEqual(self.commit()['status'], 'synced')
 
         # Forged pre-approved row on insert must still be denied.
         self.rid = 'recSyntheticForged'
@@ -332,7 +352,13 @@ class HostTools(unittest.TestCase):
         gm_resp = MagicMock(status=200)
         gm_resp.read.return_value = json.dumps({
             'responseId': 'resp-synth-gm',
-            'candidates': [{'content': {'parts': [{'text': 'Synthetic Gemini script'}]}}],
+            'candidates': [{
+                'finishReason': 'STOP',
+                'content': {'parts': [
+                    {'thought': True, 'text': 'internal reasoning'},
+                    {'text': 'Synthetic Gemini script'},
+                ]},
+            }],
         }).encode()
         gm_opener.open.return_value = MagicMock()
         gm_opener.open.return_value.__enter__.return_value = gm_resp
@@ -342,3 +368,14 @@ class HostTools(unittest.TestCase):
         gm_req = gm_opener.open.call_args.args[0]
         self.assertEqual(gm_req.host, 'generativelanguage.googleapis.com')
         self.assertEqual(gm_req.get_header('X-goog-api-key'), 'synthetic-gm-key')
+
+        # Truncated MAX_TOKENS output from Gemini must be rejected, not saved as paid script.
+        gm_trunc = MagicMock(status=200)
+        gm_trunc.read.return_value = json.dumps({
+            'responseId': 'resp-synth-trunc',
+            'candidates': [{'finishReason': 'MAX_TOKENS', 'content': {'parts': [{'text': 'Cut off...'}]}}],
+        }).encode()
+        gm_opener.open.return_value.__enter__.return_value = gm_trunc
+        with patch('video_factory.short_drama_script.build_opener', return_value=gm_opener):
+            with self.assertRaises(RuntimeFault):
+                call_gemini(plan_gm, 'synthetic-gm-key')

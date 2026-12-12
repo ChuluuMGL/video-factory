@@ -217,7 +217,8 @@ def call_gemini(plan: Mapping[str, Any], api_key: str) -> tuple[str, str]:
     body = {
         "systemInstruction": {"parts": [{"text": plan["system_prompt"]}]},
         "contents": [{"role": "user", "parts": [{"text": canonical(plan["user_payload"])}]}],
-        "generationConfig": {"maxOutputTokens": 4096},
+        # Allow headroom for thinking tokens on Gemini 2.5 Pro alongside the full script.
+        "generationConfig": {"maxOutputTokens": 8192},
     }
     req = Request(
         f"https://{GEMINI_HOST}/v1beta/models/{plan['model']}:generateContent",
@@ -232,10 +233,14 @@ def call_gemini(plan: Mapping[str, Any], api_key: str) -> tuple[str, str]:
                 raise ValueError("invalid response size")
             data = json.loads(raw)
             candidates = data.get("candidates") or []
-            if not candidates:
-                raise ValueError("no candidates")
+            if len(candidates) != 1 or candidates[0].get("finishReason") != "STOP":
+                raise ValueError("incomplete or blocked candidate")
             parts = candidates[0].get("content", {}).get("parts") or []
-            text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+            text = "".join(
+                str(p.get("text", ""))
+                for p in parts
+                if isinstance(p, dict) and not p.get("thought")
+            ).strip()
             receipt_id = str(data.get("responseId") or hashlib.sha256(raw).hexdigest()[:24])
             if not text or len(text) > _MAX_SCRIPT_CHARS:
                 raise ValueError("invalid script content")
