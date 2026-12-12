@@ -53,14 +53,25 @@ BGM_MODE_LABELS: dict[str, str] = {
     BGM_MODE_OVERRIDE: "人工上传BGM覆盖",
 }
 
+SCRIPT_MODEL_DEEPSEEK = "deepseek"
+SCRIPT_MODEL_GEMINI = "gemini"
+SCRIPT_MODEL_LABELS: dict[str, str] = {
+    SCRIPT_MODEL_DEEPSEEK: "DeepSeek",
+    SCRIPT_MODEL_GEMINI: "Gemini",
+}
+
 _ALLOWED_AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".flac"})
 _FORBIDDEN_BGM_PROFILES = frozenset({"browser_scrape", "web_captcha", "unofficial_web"})
 
-# Feishu Bitable OpenAPI field type codes: 1=Text, 2=Number, 3=SingleSelect, 17=Attachment
+# Feishu Bitable OpenAPI field type codes:
+# 1=Text, 2=Number, 3=SingleSelect, 17=Attachment, 18=SingleLink, 21=DuplexLink, 1005=AutoNumber
 _FEISHU_TEXT = 1
 _FEISHU_NUMBER = 2
 _FEISHU_SINGLE_SELECT = 3
 _FEISHU_ATTACHMENT = 17
+_FEISHU_LINK = 18
+_FEISHU_DUPLEX_LINK = 21
+_FEISHU_AUTO_NUMBER = 1005
 
 
 class ShortDramaFeishuError(ValueError):
@@ -80,9 +91,65 @@ def _single_select_field(name: str, options: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def export_feishu_bitable_schema() -> dict[str, Any]:
-    """Return the official 3-table Feishu Base schema specification for short-drama production."""
+def _auto_number_field(name: str, prefix: str) -> dict[str, Any]:
+    clean = prefix.strip()
+    if not clean or len(clean) > 16 or not all(c.isalnum() for c in clean):
+        raise ShortDramaFeishuError(
+            "SHORT_DRAMA_INVALID_PROJECT_PREFIX",
+            f"project_prefix must be 1-16 ASCII alphanumeric characters, got {prefix!r}",
+        )
+    return {
+        "field_name": name,
+        "type": _FEISHU_AUTO_NUMBER,
+        "property": {
+            "auto_serial": {
+                "type": "custom",
+                "options": [
+                    {"type": "fixed_text", "value": f"{clean}-"},
+                    {"type": "created_time", "value": "yyyyMMdd"},
+                    {"type": "fixed_text", "value": "-"},
+                    {"type": "system_number", "value": "3"},
+                ],
+            }
+        },
+    }
+
+
+def export_feishu_bitable_schema(
+    *,
+    project_prefix: str = "SD",
+    task_table_name: str = "短剧生产任务表",
+    sku_table_id: str | None = None,
+    use_auto_number: bool = True,
+) -> dict[str, Any]:
+    """Return the official 3-table Feishu Base schema specification for short-drama production.
+
+    Each commercial project should use its own isolated task table (via ``task_table_name``
+    and ``project_prefix``) to prevent cross-project misoperation, while linking ``SKU编号``
+    to ``品牌与SKU资产表`` (Feishu Single-Link type 18) and letting Feishu generate
+    immutable task IDs natively (Auto Number type 1005).
+    """
+    clean_table_name = task_table_name.strip()
+    if not clean_table_name or len(clean_table_name) > 80:
+        raise ShortDramaFeishuError(
+            "SHORT_DRAMA_INVALID_TASK_TABLE_NAME",
+            "task_table_name must be a non-empty string up to 80 characters",
+        )
     stage_select_options = [label for _, label in SHORT_DRAMA_STAGES] + [COMPLETED_STAGE_LABEL]
+    task_id_field = (
+        _auto_number_field("任务编号", project_prefix)
+        if use_auto_number
+        else {"field_name": "任务编号", "type": _FEISHU_TEXT}
+    )
+    sku_field: dict[str, Any] = (
+        {
+            "field_name": "SKU编号",
+            "type": _FEISHU_LINK,
+            "property": {"table_id": sku_table_id, "multiple": False},
+        }
+        if sku_table_id
+        else {"field_name": "SKU编号", "type": _FEISHU_TEXT}
+    )
 
     tables = [
         {
@@ -116,35 +183,62 @@ def export_feishu_bitable_schema() -> dict[str, Any]:
         },
         {
             "table_key": "short_drama_tasks",
-            "table_name": "短剧生产任务表",
-            "primary_key": "任务编号",
-            "fields": [
-                {"field_name": "任务编号", "type": _FEISHU_TEXT},
-                {"field_name": "SKU编号", "type": _FEISHU_TEXT},
-                {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
-                _single_select_field("审核阶段", stage_select_options),
-                _single_select_field("审核结论", DECISION_OPTIONS),
-                {"field_name": "审核意见", "type": _FEISHU_TEXT},
-                {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
-                {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
-                {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
-                {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
-                {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
-                _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
-                {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
-                {"field_name": "复审指纹", "type": _FEISHU_TEXT},
-            ],
+            "table_name": clean_table_name,
+            # Feishu Bitable forbids Auto Number (1005) as the index (first) column;
+            # keep 创意Brief (Text) as index when auto-number is enabled.
+            "primary_key": "创意Brief" if use_auto_number else "任务编号",
+            "fields": (
+                [
+                    {"field_name": "创意Brief", "type": _FEISHU_TEXT},
+                    task_id_field,
+                    sku_field,
+                    _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
+                    {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
+                    _single_select_field("审核阶段", stage_select_options),
+                    _single_select_field("审核结论", DECISION_OPTIONS),
+                    {"field_name": "审核意见", "type": _FEISHU_TEXT},
+                    {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
+                    {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
+                    {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
+                    _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
+                    {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+                ]
+                if use_auto_number
+                else [
+                    task_id_field,
+                    sku_field,
+                    {"field_name": "创意Brief", "type": _FEISHU_TEXT},
+                    _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
+                    {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
+                    _single_select_field("审核阶段", stage_select_options),
+                    _single_select_field("审核结论", DECISION_OPTIONS),
+                    {"field_name": "审核意见", "type": _FEISHU_TEXT},
+                    {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
+                    {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
+                    {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
+                    _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
+                    {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
+                    {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+                ]
+            ),
         },
     ]
 
     return {
         "schema": 1,
         "workflow": "short_drama_commercial_v02",
+        "project_prefix": project_prefix.strip(),
         "table_count": len(tables),
         "tables": tables,
         "stage_order": [{"id": sid, "label": label} for sid, label in SHORT_DRAMA_STAGES],
         "completed_stage": {"id": COMPLETED_STAGE_ID, "label": COMPLETED_STAGE_LABEL},
         "decision_options": list(DECISION_OPTIONS),
+        "script_models": list(SCRIPT_MODEL_LABELS.values()),
         "paid_model_calls": 0,
     }
 
@@ -613,6 +707,19 @@ def register(subparsers: Any) -> None:
 
     s = sub.add_parser("schema", help="export 3-table Feishu Bitable schema and 6-gate options")
     s.add_argument("--out", type=Path, default=None)
+    s.add_argument("--project-prefix", default="SD")
+    s.add_argument("--task-table-name", default="短剧生产任务表")
+    s.add_argument("--sku-table-id", default=None)
+    s.add_argument("--text-task-id", action="store_true")
+
+    ps = sub.add_parser("plan-script", help="validate a brief-driven short-drama script request (0 paid calls)")
+    ps.add_argument("--request", type=Path, required=True)
+
+    rs = sub.add_parser("render-script", help="execute one approved DeepSeek or Gemini short-drama script plan")
+    rs.add_argument("--request", type=Path, required=True)
+    rs.add_argument("--out-dir", type=Path, required=True)
+    rs.add_argument("--approve-plan", required=True)
+    rs.add_argument("--key-file", type=Path, required=True)
 
     t = sub.add_parser("transition", help="validate a 6-gate Feishu review event and emit writeback patch")
     t.add_argument("--state", type=Path, required=True)
@@ -642,12 +749,35 @@ def cli(args: Any) -> int:
     """Execute `vfctl short-drama-feishu`."""
     try:
         if args.feishu_sd_action == "schema":
-            payload = export_feishu_bitable_schema()
+            payload = export_feishu_bitable_schema(
+                project_prefix=args.project_prefix,
+                task_table_name=args.task_table_name,
+                sku_table_id=args.sku_table_id,
+                use_auto_number=not args.text_task_id,
+            )
             text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
             if args.out is not None:
                 args.out.parent.mkdir(parents=True, exist_ok=True)
                 args.out.write_text(text, encoding="utf-8")
             print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+            return 0
+        if args.feishu_sd_action == "plan-script":
+            from .short_drama_script import plan_short_drama_script
+            req = json.loads(args.request.read_text(encoding="utf-8"))
+            receipt = plan_short_drama_script(req)
+            print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
+            return 0
+        if args.feishu_sd_action == "render-script":
+            from .runtime_cli import secret_input
+            from .short_drama_script import render_short_drama_script
+            req = json.loads(args.request.read_text(encoding="utf-8"))
+            receipt = render_short_drama_script(
+                req,
+                args.out_dir,
+                args.approve_plan,
+                lambda: secret_input(args.key_file, ""),
+            )
+            print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
             return 0
         if args.feishu_sd_action == "transition":
             state = ShortDramaTaskState.from_dict(json.loads(args.state.read_text(encoding="utf-8")))
