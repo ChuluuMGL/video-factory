@@ -100,3 +100,30 @@ Commercial short-drama ads (45–65 seconds, vertical 9:16) fail when assembled 
 
 - Unit tests live in `packages/video-factory-core/tests/test_short_drama_workflow.py`, `test_short_drama_review_bundle.py`, and `test_short_drama_feishu.py`, using purely synthetic fixtures (no customer media, brand/actor names, credentials, or external API calls).
 - Per repository policy, full test execution runs in cloud CI (`.github/workflows/local-kernel.yml`); on operator macOS machines only static parsing and Git inspection are performed.
+
+---
+
+## 5. Field-Verified Cinema Staging, Pacing & STS Audio SOP
+
+Field validation on real commercial short-drama runs established seven mandatory craft rules that must be applied across Gate 3–6:
+
+1. **Scale Lineup Is a Physical Ruler, Never a Staging Template**:
+   - The Gate 3 `EnsembleScaleSheet` locks relative cast heights, matte film skin texture, wardrobe, and real physical SKU proportions, but Gate 4 storyboard frames MUST NEVER reuse its side-by-side posed composition.
+   - Break all flat front-facing symmetry via foreground/background depth (e.g. doorway or sofa-back framing), sit-vs-stand height contrast, over-the-shoulder reverse angles, and dynamic walk-out exits.
+2. **Anti-Ad Product Reveal & Macro Insert Quota (`>= 35–50%`)**:
+   - Ban TV-shopping "host holding box toward lens" framing. Reveal physical SKUs naturally inside the scene (e.g. casual tabletop still-life beside the product form, natural lifestyle macro inserts, or tactile fingertip verification).
+   - At least 35–50% of a 30–40s vertical short-drama shot list should be tactile macro inserts, visual-clue details, and reaction shots so the film tells its story visually rather than via flat talking-head exposition.
+3. **Full-Face Framing Rule for Speaking Close-Ups**:
+   - Tight eye-only extreme close-ups (ECU) are reserved for silent suspense beats. Any vertical `9:16` close-up carrying on-camera spoken dialogue MUST frame head-to-collarbone cleanly inside the viewport without cropping the chin or cheeks.
+4. **Speaking-Rate Budget & Faceless Macro Tempo Recovery**:
+   - Keep natural Chinese conversational dialogue at `<= 4.5–5.0 chars/sec` per video block to prevent rushed "disclaimer-style" delivery.
+   - If a purely faceless hand/product macro block runs fast, synchronize video (`setpts`) and pitch-preserved audio (`atempo`, e.g. `0.85–0.90x`) in post-production for natural conversational cadence plus subtle slow-motion product polish.
+5. **Zero-TTS Speech-to-Speech (STS) Cross-Block Voice Unification**:
+   - Never overwrite on-camera live-action dialogue with pure text-to-speech (TTS), which breaks syllable-level lip sync, breathing cadence, and acting micro-expressions.
+   - When video providers do not support cross-block reference-audio locking, select each actor's best native spoken clip as the canonical vocal reference, run source separation (`demucs --two-stems=vocals`) on any clip containing active real Foley (e.g. pouring water) to preserve the untouched Foley stem, convert drifted vocal stems with zero-shot STS (`Seed-VC` with `length_adjust=1.0`, or an official STS API), and splice with 20 ms crossfades plus RMS level matching.
+6. **Subtitle & Compliance Compositing Hygiene**:
+   - Never ask video models to render burned-in Chinese subtitles (`no subtitles or text overlays`). Composite crisp vector/RGBA Chinese subtitles above the bottom 14% platform safe zone during final assembly, and place required statutory disclaimers + AI-generation notices cleanly inside the bottom safe zone.
+   - Always deliver paired final masters: (a) subtitled + rights-cleared BGM + compliance master, and (b) clean textless master for downstream editing or mix-cuts.
+7. **Rights-Cleared Acoustic BGM & Sidechain Ducking**:
+   - Never ship synthetic tone/MIDI beds under photorealistic film footage. Use an official rights-cleared instrumental music API for unattended batch production, or the human-uploaded `user_override_bgm` slot for bespoke tracks; mix via dialogue-triggered `sidechaincompress` ducking and normalize final deliverables to `-14.0 LUFS / -1.5 dBTP`.
+
