@@ -35,12 +35,14 @@ COMPLETED_STAGE_ID = "completed"
 COMPLETED_STAGE_LABEL = "已签收成片"
 
 DECISION_PENDING = "待审核"
+DECISION_GENERATING = "生成中"
 DECISION_APPROVED = "通过"
 DECISION_REJECTED = "退回修改"
 DECISION_STALE = "失效待重审"
 
 DECISION_OPTIONS: tuple[str, ...] = (
     DECISION_PENDING,
+    DECISION_GENERATING,
     DECISION_APPROVED,
     DECISION_REJECTED,
     DECISION_STALE,
@@ -82,7 +84,7 @@ EMPLOYEE_VISIBLE_FIELDS: tuple[str, ...] = (
     "选用演员",
     "比例合照",
     "审片档案HTML",
-    "原生音视频附件",
+    "待审视频",
 )
 SYSTEM_ONLY_FIELDS: tuple[str, ...] = (
     "无字幕干净母带",
@@ -94,18 +96,20 @@ SYSTEM_ONLY_FIELDS: tuple[str, ...] = (
     "人工覆盖BGM",
     "当前审核版本",
     "复审指纹",
+    "自动编号",
 )
 
 _ALLOWED_AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".flac"})
 _FORBIDDEN_BGM_PROFILES = frozenset({"browser_scrape", "web_captcha", "unofficial_web"})
 
 # Feishu Bitable OpenAPI field type codes:
-# 1=Text, 2=Number, 3=SingleSelect, 17=Attachment, 18=SingleLink, 21=DuplexLink, 1005=AutoNumber
+# 1=Text, 2=Number, 3=SingleSelect, 17=Attachment, 18=SingleLink, 20=Formula, 21=DuplexLink, 1005=AutoNumber
 _FEISHU_TEXT = 1
 _FEISHU_NUMBER = 2
 _FEISHU_SINGLE_SELECT = 3
 _FEISHU_ATTACHMENT = 17
 _FEISHU_LINK = 18
+_FEISHU_FORMULA = 20
 _FEISHU_DUPLEX_LINK = 21
 _FEISHU_AUTO_NUMBER = 1005
 
@@ -174,10 +178,20 @@ def export_feishu_bitable_schema(
             "task_table_name must be a non-empty string up to 80 characters",
         )
     stage_select_options = [label for _, label in SHORT_DRAMA_STAGES] + [COMPLETED_STAGE_LABEL]
-    task_id_field = (
-        _auto_number_field("任务编号", project_prefix)
+    # Feishu Bitable forbids Auto Number (1005) as Column 1, but accepts Formula (20)
+    # referencing a hidden Auto Number field (`[自动编号]`) as Column 1 so every row's
+    # primary title is a clean, immutable auto-numbered task ID (`QY-20261213-001`).
+    task_id_primary_field: dict[str, Any] = (
+        {
+            "field_name": "任务编号",
+            "type": _FEISHU_FORMULA,
+            "property": {"formula_expression": "[自动编号]"},
+        }
         if use_auto_number
         else {"field_name": "任务编号", "type": _FEISHU_TEXT}
+    )
+    auto_serial_field: list[dict[str, Any]] = (
+        [_auto_number_field("自动编号", project_prefix)] if use_auto_number else []
     )
     sku_field: dict[str, Any] = (
         {
@@ -199,6 +213,7 @@ def export_feishu_bitable_schema(
     )
 
     core_review_fields: list[dict[str, Any]] = [
+        {"field_name": "创意Brief", "type": _FEISHU_TEXT},
         sku_field,
         _single_select_field("审核阶段", stage_select_options),
         _single_select_field("审核结论", DECISION_OPTIONS),
@@ -207,7 +222,7 @@ def export_feishu_bitable_schema(
         actors_field,
         {"field_name": "比例合照", "type": _FEISHU_ATTACHMENT},
         {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
-        {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
+        {"field_name": "待审视频", "type": _FEISHU_ATTACHMENT},
     ]
     system_and_config_fields: list[dict[str, Any]] = [
         {"field_name": "无字幕干净母带", "type": _FEISHU_ATTACHMENT},
@@ -219,6 +234,7 @@ def export_feishu_bitable_schema(
         {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
         {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
         {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+        *auto_serial_field,
     ]
 
     tables = [
@@ -254,35 +270,23 @@ def export_feishu_bitable_schema(
         {
             "table_key": "short_drama_tasks",
             "table_name": clean_table_name,
-            # Feishu Bitable forbids Auto Number (1005) as the index (first) column;
-            # keep 创意Brief (Text) as index when auto-number is enabled.
-            "primary_key": "创意Brief" if use_auto_number else "任务编号",
-            "fields": (
-                [
-                    {"field_name": "创意Brief", "type": _FEISHU_TEXT},
-                    task_id_field,
-                    *core_review_fields,
-                    *system_and_config_fields,
-                ]
-                if use_auto_number
-                else [
-                    task_id_field,
-                    {"field_name": "创意Brief", "type": _FEISHU_TEXT},
-                    *core_review_fields,
-                    *system_and_config_fields,
-                ]
-            ),
+            "primary_key": "任务编号",
+            "fields": [
+                task_id_primary_field,
+                *core_review_fields,
+                *system_and_config_fields,
+            ],
             "views": [
                 {
                     "view_name": EMPLOYEE_VIEW_NAME,
                     "view_type": "grid",
                     "visible_fields": list(EMPLOYEE_VISIBLE_FIELDS),
-                    "hidden_fields": list(SYSTEM_ONLY_FIELDS),
+                    "hidden_fields": [f["field_name"] for f in system_and_config_fields],
                 },
                 {
                     "view_name": SYSTEM_VIEW_NAME,
                     "view_type": "grid",
-                    "visible_fields": list(EMPLOYEE_VISIBLE_FIELDS) + list(SYSTEM_ONLY_FIELDS),
+                    "visible_fields": list(EMPLOYEE_VISIBLE_FIELDS) + [f["field_name"] for f in system_and_config_fields],
                     "hidden_fields": [],
                 },
             ],

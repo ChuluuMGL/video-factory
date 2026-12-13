@@ -150,20 +150,21 @@ class GateRoundTrip(unittest.TestCase):
 
     def test_new_row_accepts_default_stage_and_linked_sku_but_blocks_forged_approval(self):
         self.configure()
-        # Provisioned task table puts 创意Brief (Text) as index column so Feishu
-        # accepts Auto Number (1005) on 任务编号, and links SKU编号 (18) to brand_sku_assets.
-        self.assertEqual(self.remote.tables[self.table][0]['field_name'], '创意Brief')
-        self.assertEqual(self.remote.tables[self.table][0]['type'], 1)
+        # Provisioned task table puts Formula 任务编号 (type 20 = [自动编号]) as Column 1,
+        # backed by hidden Auto Number (1005) 自动编号, and links SKU编号 (18) to brand_sku_assets.
+        self.assertEqual(self.remote.tables[self.table][0]['field_name'], '任务编号')
+        self.assertEqual(self.remote.tables[self.table][0]['type'], 20)
         task_fields = {f['field_name']: f for f in self.remote.tables[self.table]}
-        self.assertEqual(task_fields['任务编号']['type'], 1005)
+        self.assertEqual(task_fields['自动编号']['type'], 1005)
         self.assertEqual(task_fields['SKU编号']['type'], 18)
-        # Feishu API can return a link cell with only record_ids (no display text);
+        self.assertIn('待审视频', task_fields)
+        # Feishu API can return a Formula dict on 任务编号 and record_ids-only link on SKU编号;
         # resolve the canonical SKU编号 from the linked brand_sku_assets table.
         self.remote.rows['recSku02'] = {'fields': {'SKU编号': 'SKU-SYNTH-02'}}
         self.rid = 'recSyntheticLinked'
         self.remote.rows[self.rid] = {
             'fields': {
-                '任务编号': 'SD-20261212-002',
+                '任务编号': {'type': 1, 'value': [{'type': 'text', 'text': 'SD-20261212-002'}]},
                 'SKU编号': {'link_record_ids': ['recSku02']},
                 '审核阶段': '第 1 关：定剧本',
                 '审核结论': '待审核',
