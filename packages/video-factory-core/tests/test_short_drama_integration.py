@@ -309,7 +309,7 @@ class HostTools(unittest.TestCase):
         }
         plan_ds = plan_short_drama_script(req_ds)
         self.assertEqual(plan_ds['provider'], 'deepseek')
-        self.assertEqual(plan_ds['model'], 'deepseek-chat')
+        self.assertEqual(plan_ds['model'], 'deepseek-v4-pro')
         self.assertEqual(plan_ds['paid_model_calls'], 0)
 
         with tempfile.TemporaryDirectory() as directory:

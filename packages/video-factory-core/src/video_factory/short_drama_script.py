@@ -33,7 +33,7 @@ DEEPSEEK_HOST = "api.deepseek.com"
 GEMINI_HOST = "generativelanguage.googleapis.com"
 
 DEFAULT_MODELS: dict[str, str] = {
-    SCRIPT_MODEL_DEEPSEEK: "deepseek-chat",
+    SCRIPT_MODEL_DEEPSEEK: "deepseek-v4-pro",
     SCRIPT_MODEL_GEMINI: "gemini-2.5-pro",
 }
 
@@ -42,7 +42,12 @@ _PROVIDER_ALIASES: dict[str, str] = {
     "gemini": SCRIPT_MODEL_GEMINI,
 }
 
-_ALLOWED_DEEPSEEK_MODELS = frozenset({"deepseek-chat", "deepseek-reasoner"})
+_ALLOWED_DEEPSEEK_MODELS = frozenset({
+    "deepseek-v4-pro",
+    "deepseek-flash",
+    "deepseek-chat",
+    "deepseek-reasoner",
+})
 _GEMINI_MODEL_RE = re.compile(r"^gemini-[a-z0-9][a-z0-9.-]{1,48}$")
 _MAX_SCRIPT_CHARS = 12000
 _MAX_RESPONSE_BYTES = 256 * 1024
