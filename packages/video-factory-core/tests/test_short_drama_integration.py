@@ -346,6 +346,7 @@ class HostTools(unittest.TestCase):
         ds_req = ds_opener.open.call_args.args[0]
         self.assertEqual(ds_req.host, 'api.deepseek.com')
         self.assertEqual(ds_req.get_header('Authorization'), 'Bearer synthetic-ds-key')
+        self.assertEqual(json.loads(ds_req.data)['thinking'], {'type': 'disabled'})
 
         plan_gm = plan_short_drama_script({**req_ds, 'provider': 'Gemini', 'model': 'gemini-2.5-pro'})
         gm_opener = Mock()

@@ -136,10 +136,21 @@ def _sku_resolver(client, base, sku_table_id):
             fields = client.record(base, sku_table_id, rec_id).get('fields', {})
             val = _link_or_text(fields.get('SKU编号'))
         except Exception:
-            val = ''
+            raise RuntimeFault('SHORT_DRAMA_SKU_LINK_LOOKUP_FAILED') from None
+        if not val:
+            raise RuntimeFault('SHORT_DRAMA_SKU_LINK_LOOKUP_FAILED')
         cache[rec_id] = val
         return val
     return resolve
+
+
+def _number_matches(actual, expected):
+    if actual == expected:
+        return True
+    try:
+        return abs(float(actual) - float(expected)) < 1e-6
+    except (TypeError, ValueError):
+        return False
 
 
 def snapshot(fields, *, resolve_sku=None):
@@ -298,7 +309,7 @@ def flush_gate(store, project, native, config, authorization):
             for k in view:
                 if view[k] != patch.get(NAMES[k], before[k]):
                     return False
-            return all(fields.get(k) == patch[k] for k in ('累计折算费用(元)', '费用上限(元)') if k in patch)
+            return all(_number_matches(fields.get(k), patch[k]) for k in ('累计折算费用(元)', '费用上限(元)') if k in patch)
         live, _ = task_schema(client, context['target'])
         if live != config['fields']:
             raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
