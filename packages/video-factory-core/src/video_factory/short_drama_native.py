@@ -8,7 +8,7 @@ from .feishu_bridge import meta, plain_text, save, select_text
 from .feishu_client import resource
 from .runtime_store import RuntimeFault, fingerprint, identifier
 from .short_drama_feishu import (
-    DECISION_APPROVED, DECISION_PENDING, DECISION_REJECTED, DECISION_STALE,
+    DECISION_APPROVED, DECISION_GENERATING, DECISION_PENDING, DECISION_REJECTED, DECISION_STALE,
     STAGE_IDS, STAGE_LABELS, GateReviewEvent, ShortDramaFeishuError, ShortDramaTaskState,
     build_feishu_writeback_patch, evaluate_gate_transition, export_feishu_bitable_schema,
 )
@@ -21,17 +21,21 @@ OPTIONAL_INPUT_NAMES = {
     'actors': '选用演员',
     'scale_photo': '比例合照',
     'clean_master': '无字幕干净母带',
+    'auto_serial': '自动编号',
 }
 NAMES = {**TASK_NAMES, 'stage': '审核阶段', 'status': '审核结论', 'feedback': '审核意见',
-         'fingerprint': '复审指纹', 'bundle': '审片档案HTML', 'media': '原生音视频附件'}
+         'fingerprint': '复审指纹', 'bundle': '审片档案HTML', 'media': '待审视频'}
+_FIELD_ALIASES = {
+    '待审视频': ('待审视频', '原生音视频附件'),
+}
 REVIEW = ('stage', 'status', 'source_revision', 'fingerprint', 'feedback')
 CONTENT = ('script', 'bundle', 'media')
 
 # Feishu Bitable compatible field type sets for upgraded tables:
-# - 任务编号: native Auto Number (1005) or legacy Text (1)
+# - 任务编号: Formula referencing 自动编号 (20), Auto Number (1005), or legacy Text (1)
 # - SKU编号 / 选用演员: Single Link (18), Duplex Link (21), or legacy Text (1)
 _COMPATIBLE_TYPES = {
-    '任务编号': (1, 1005),
+    '任务编号': (1, 20, 1005),
     'SKU编号': (1, 18, 21),
     '选用演员': (1, 18, 21),
 }
@@ -45,7 +49,8 @@ def verify_table(client, base, table, spec):
     has_primary = False
     for wanted in spec['fields']:
         name = wanted['field_name']
-        matches = [f for f in fields if f.get('field_name') == name]
+        aliases = _FIELD_ALIASES.get(name, (name,))
+        matches = [f for f in fields if f.get('field_name') in aliases]
         if not matches and name in optional_names:
             continue
         allowed_types = _COMPATIBLE_TYPES.get(name, (wanted['type'],))
@@ -53,13 +58,14 @@ def verify_table(client, base, table, spec):
             raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
         field = matches[0]
         if field.get('is_primary') is True:
-            if name not in allowed_primary_names:
+            if field.get('field_name') not in allowed_primary_names:
                 raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
             has_primary = True
         if wanted['type'] == 3:
             options = [x['name'] for x in wanted['property']['options']]
             actual = [x.get('name') for x in field.get('property', {}).get('options', [])]
-            if sorted(actual) != sorted(options):
+            legacy_decision = [o for o in options if o != DECISION_GENERATING]
+            if sorted(actual) != sorted(options) and not (name == '审核结论' and sorted(actual) == sorted(legacy_decision)):
                 raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
         ids[name] = resource(field.get('field_id'), 'fld')
     if any(f.get('is_primary') is True for f in fields) and not has_primary:
@@ -102,6 +108,10 @@ def _link_or_text(value, *, resolve_record=None):
     if isinstance(value, str):
         return value.strip()
     if isinstance(value, dict):
+        if 'value' in value and value['value'] is not None:
+            return _link_or_text(value['value'], resolve_record=resolve_record)
+        if isinstance(value.get('number'), str) and value['number'].strip():
+            return value['number'].strip()
         if isinstance(value.get('text_arr'), list) and value['text_arr']:
             return str(value['text_arr'][0]).strip()
         if isinstance(value.get('text'), str) and value['text'].strip():
@@ -177,7 +187,13 @@ def snapshot(fields, *, resolve_sku=None):
             values[key] = plain_text(value) if value else ''
     # Attachment download URLs can expire; bind reviews to immutable file tokens.
     for key in ('media', 'bundle'):
-        values[key] = [item['file_token'] for item in fields.get(NAMES[key]) or []]
+        raw_list = fields.get(NAMES[key])
+        if raw_list is None and NAMES[key] in _FIELD_ALIASES:
+            for alt in _FIELD_ALIASES[NAMES[key]]:
+                if fields.get(alt) is not None:
+                    raw_list = fields.get(alt)
+                    break
+        values[key] = [item['file_token'] for item in raw_list or []]
     return values
 
 
@@ -224,7 +240,7 @@ def consume(store, project, config, binding, header, operator, actions, client):
             # or default initial stage/status while still rejecting any forged
             # approval, rejection, skip-ahead stage, revision, or fingerprint.
             initial_stage_ok = row['stage'] in ('', STAGE_LABELS[STAGE_IDS[0]])
-            initial_status_ok = row['status'] in ('', DECISION_PENDING)
+            initial_status_ok = row['status'] in ('', DECISION_PENDING, DECISION_GENERATING)
             if (operator not in binding['submitters']
                     or not initial_stage_ok
                     or not initial_status_ok
@@ -263,7 +279,7 @@ def consume(store, project, config, binding, header, operator, actions, client):
                 if not change or change[1] not in (DECISION_APPROVED, DECISION_REJECTED):
                     continue
                 if (change[1] != row['status'] or change[0] != state.decision or
-                        state.current_stage not in STAGE_IDS or change[0] not in (DECISION_PENDING, DECISION_STALE, DECISION_REJECTED)):
+                        state.current_stage not in STAGE_IDS or change[0] not in (DECISION_PENDING, DECISION_GENERATING, DECISION_STALE, DECISION_REJECTED)):
                     raise RuntimeFault('SHORT_DRAMA_REVIEW_TARGET_CHANGED')
                 members = binding['video_reviewers' if state.current_stage in STAGE_IDS[-2:] else 'script_reviewers']
                 enforce_assets = bool(config.get('require_stage_assets'))
