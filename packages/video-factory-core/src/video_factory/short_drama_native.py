@@ -14,7 +14,14 @@ from .short_drama_feishu import (
 )
 
 TASK_NAMES = {'task': '任务编号', 'sku_id': 'SKU编号', 'script': '剧本与镜头摘要', 'source_revision': '当前审核版本'}
-OPTIONAL_INPUT_NAMES = {'brief': '创意Brief', 'script_model': '脚本模型'}
+OPTIONAL_INPUT_NAMES = {
+    'brief': '创意Brief',
+    'script_model': '脚本模型',
+    'video_model': '视频模型',
+    'actors': '选用演员',
+    'scale_photo': '比例合照',
+    'clean_master': '无字幕干净母带',
+}
 NAMES = {**TASK_NAMES, 'stage': '审核阶段', 'status': '审核结论', 'feedback': '审核意见',
          'fingerprint': '复审指纹', 'bundle': '审片档案HTML', 'media': '原生音视频附件'}
 REVIEW = ('stage', 'status', 'source_revision', 'fingerprint', 'feedback')
@@ -22,10 +29,11 @@ CONTENT = ('script', 'bundle', 'media')
 
 # Feishu Bitable compatible field type sets for upgraded tables:
 # - 任务编号: native Auto Number (1005) or legacy Text (1)
-# - SKU编号: Single Link (18), Duplex Link (21), or legacy Text (1)
+# - SKU编号 / 选用演员: Single Link (18), Duplex Link (21), or legacy Text (1)
 _COMPATIBLE_TYPES = {
     '任务编号': (1, 1005),
     'SKU编号': (1, 18, 21),
+    '选用演员': (1, 18, 21),
 }
 
 
@@ -135,6 +143,8 @@ def _sku_resolver(client, base, sku_table_id):
         try:
             fields = client.record(base, sku_table_id, rec_id).get('fields', {})
             val = _link_or_text(fields.get('SKU编号'))
+        except RuntimeFault:
+            raise
         except Exception:
             raise RuntimeFault('SHORT_DRAMA_SKU_LINK_LOOKUP_FAILED') from None
         if not val:
@@ -205,7 +215,8 @@ def consume(store, project, config, binding, header, operator, actions, client):
             continue
         if operator not in set(binding['submitters']) | set(binding['reviewers']):
             raise RuntimeFault('FEISHU_TENANT_OR_ROLE_DENIED')
-        row = snapshot(client.record(base, table, rid)['fields'], resolve_sku=resolve_sku)
+        raw_fields = client.record(base, table, rid)['fields']
+        row = snapshot(raw_fields, resolve_sku=resolve_sku)
         content = fingerprint([row[k] for k in CONTENT])
         if not old:
             # Feishu Bitable UI may pre-populate default single-select values
@@ -255,8 +266,19 @@ def consume(store, project, config, binding, header, operator, actions, client):
                         state.current_stage not in STAGE_IDS or change[0] not in (DECISION_PENDING, DECISION_STALE, DECISION_REJECTED)):
                     raise RuntimeFault('SHORT_DRAMA_REVIEW_TARGET_CHANGED')
                 members = binding['video_reviewers' if state.current_stage in STAGE_IDS[-2:] else 'script_reviewers']
-                event = GateReviewEvent('approve' if row['status'] == DECISION_APPROVED else 'reject',
-                                        state.current_stage, operator, tuple(members), state.revision, row['feedback'])
+                enforce_assets = bool(config.get('require_stage_assets'))
+                actors_locked = bool(raw_fields.get('选用演员')) if (enforce_assets and state.current_stage == 'stage_2_casting') else None
+                storyboard_ready = bool(row['bundle']) if (enforce_assets and state.current_stage == 'stage_4_storyboard') else None
+                event = GateReviewEvent(
+                    'approve' if row['status'] == DECISION_APPROVED else 'reject',
+                    state.current_stage,
+                    operator,
+                    tuple(members),
+                    state.revision,
+                    row['feedback'],
+                    actors_locked=actors_locked,
+                    storyboard_ready=storyboard_ready,
+                )
             else:
                 continue
             try:

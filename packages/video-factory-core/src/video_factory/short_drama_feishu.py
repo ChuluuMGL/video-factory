@@ -60,6 +60,42 @@ SCRIPT_MODEL_LABELS: dict[str, str] = {
     SCRIPT_MODEL_GEMINI: "Gemini",
 }
 
+VIDEO_MODEL_MINIMAX_H3 = "minimax_h3"
+VIDEO_MODEL_WAN_26 = "wan_26"
+VIDEO_MODEL_SEEDANCE_20 = "seedance_20"
+VIDEO_MODEL_LABELS: dict[str, str] = {
+    VIDEO_MODEL_MINIMAX_H3: "MiniMax-H3",
+    VIDEO_MODEL_WAN_26: "Wan-2.6",
+    VIDEO_MODEL_SEEDANCE_20: "Seedance-2.0",
+}
+
+EMPLOYEE_VIEW_NAME = "员工审片工作台"
+SYSTEM_VIEW_NAME = "配置与系统台账"
+EMPLOYEE_VISIBLE_FIELDS: tuple[str, ...] = (
+    "任务编号",
+    "创意Brief",
+    "SKU编号",
+    "审核阶段",
+    "审核结论",
+    "审核意见",
+    "剧本与镜头摘要",
+    "选用演员",
+    "比例合照",
+    "审片档案HTML",
+    "原生音视频附件",
+)
+SYSTEM_ONLY_FIELDS: tuple[str, ...] = (
+    "无字幕干净母带",
+    "脚本模型",
+    "视频模型",
+    "累计折算费用(元)",
+    "费用上限(元)",
+    "配乐模式",
+    "人工覆盖BGM",
+    "当前审核版本",
+    "复审指纹",
+)
+
 _ALLOWED_AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".m4a", ".flac"})
 _FORBIDDEN_BGM_PROFILES = frozenset({"browser_scrape", "web_captcha", "unofficial_web"})
 
@@ -120,14 +156,16 @@ def export_feishu_bitable_schema(
     project_prefix: str = "SD",
     task_table_name: str = "短剧生产任务表",
     sku_table_id: str | None = None,
+    cast_table_id: str | None = None,
     use_auto_number: bool = True,
 ) -> dict[str, Any]:
     """Return the official 3-table Feishu Base schema specification for short-drama production.
 
-    Each commercial project should use its own isolated task table (via ``task_table_name``
-    and ``project_prefix``) to prevent cross-project misoperation, while linking ``SKU编号``
-    to ``品牌与SKU资产表`` (Feishu Single-Link type 18) and letting Feishu generate
-    immutable task IDs natively (Auto Number type 1005).
+    Employee-first layout: the 11 review/input fields appear first on the left in
+    chronological gate order (1=Script, 2=Actors, 3=Scale Photo, 4/6=Review HTML,
+    5/6=Single Active Video), while model configuration, clean textless delivery,
+    and machine ledger fields sit on the right and are hidden in the default
+    ``员工审片工作台`` view.
     """
     clean_table_name = task_table_name.strip()
     if not clean_table_name or len(clean_table_name) > 80:
@@ -150,6 +188,38 @@ def export_feishu_bitable_schema(
         if sku_table_id
         else {"field_name": "SKU编号", "type": _FEISHU_TEXT}
     )
+    actors_field: dict[str, Any] = (
+        {
+            "field_name": "选用演员",
+            "type": _FEISHU_LINK,
+            "property": {"table_id": cast_table_id, "multiple": True},
+        }
+        if cast_table_id
+        else {"field_name": "选用演员", "type": _FEISHU_TEXT}
+    )
+
+    core_review_fields: list[dict[str, Any]] = [
+        sku_field,
+        _single_select_field("审核阶段", stage_select_options),
+        _single_select_field("审核结论", DECISION_OPTIONS),
+        {"field_name": "审核意见", "type": _FEISHU_TEXT},
+        {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
+        actors_field,
+        {"field_name": "比例合照", "type": _FEISHU_ATTACHMENT},
+        {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
+        {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
+    ]
+    system_and_config_fields: list[dict[str, Any]] = [
+        {"field_name": "无字幕干净母带", "type": _FEISHU_ATTACHMENT},
+        _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
+        _single_select_field("视频模型", tuple(VIDEO_MODEL_LABELS.values())),
+        {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
+        {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
+        _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
+        {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
+        {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
+        {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+    ]
 
     tables = [
         {
@@ -191,41 +261,31 @@ def export_feishu_bitable_schema(
                 [
                     {"field_name": "创意Brief", "type": _FEISHU_TEXT},
                     task_id_field,
-                    sku_field,
-                    _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
-                    {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
-                    _single_select_field("审核阶段", stage_select_options),
-                    _single_select_field("审核结论", DECISION_OPTIONS),
-                    {"field_name": "审核意见", "type": _FEISHU_TEXT},
-                    {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
-                    {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
-                    {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
-                    {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
-                    {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
-                    _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
-                    {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
-                    {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+                    *core_review_fields,
+                    *system_and_config_fields,
                 ]
                 if use_auto_number
                 else [
                     task_id_field,
-                    sku_field,
                     {"field_name": "创意Brief", "type": _FEISHU_TEXT},
-                    _single_select_field("脚本模型", tuple(SCRIPT_MODEL_LABELS.values())),
-                    {"field_name": "剧本与镜头摘要", "type": _FEISHU_TEXT},
-                    _single_select_field("审核阶段", stage_select_options),
-                    _single_select_field("审核结论", DECISION_OPTIONS),
-                    {"field_name": "审核意见", "type": _FEISHU_TEXT},
-                    {"field_name": "当前审核版本", "type": _FEISHU_TEXT},
-                    {"field_name": "审片档案HTML", "type": _FEISHU_ATTACHMENT},
-                    {"field_name": "原生音视频附件", "type": _FEISHU_ATTACHMENT},
-                    {"field_name": "累计折算费用(元)", "type": _FEISHU_NUMBER},
-                    {"field_name": "费用上限(元)", "type": _FEISHU_NUMBER},
-                    _single_select_field("配乐模式", tuple(BGM_MODE_LABELS.values())),
-                    {"field_name": "人工覆盖BGM", "type": _FEISHU_ATTACHMENT},
-                    {"field_name": "复审指纹", "type": _FEISHU_TEXT},
+                    *core_review_fields,
+                    *system_and_config_fields,
                 ]
             ),
+            "views": [
+                {
+                    "view_name": EMPLOYEE_VIEW_NAME,
+                    "view_type": "grid",
+                    "visible_fields": list(EMPLOYEE_VISIBLE_FIELDS),
+                    "hidden_fields": list(SYSTEM_ONLY_FIELDS),
+                },
+                {
+                    "view_name": SYSTEM_VIEW_NAME,
+                    "view_type": "grid",
+                    "visible_fields": list(EMPLOYEE_VISIBLE_FIELDS) + list(SYSTEM_ONLY_FIELDS),
+                    "hidden_fields": [],
+                },
+            ],
         },
     ]
 
@@ -239,6 +299,7 @@ def export_feishu_bitable_schema(
         "completed_stage": {"id": COMPLETED_STAGE_ID, "label": COMPLETED_STAGE_LABEL},
         "decision_options": list(DECISION_OPTIONS),
         "script_models": list(SCRIPT_MODEL_LABELS.values()),
+        "video_models": list(VIDEO_MODEL_LABELS.values()),
         "paid_model_calls": 0,
     }
 
@@ -321,6 +382,8 @@ class GateReviewEvent:
     bundle_sha256: str = ""
     scale_lineup_locked: bool | None = None
     audit_sheets_verified: bool | None = None
+    actors_locked: bool | None = None
+    storyboard_ready: bool | None = None
     projected_cost_cny: float | None = None
 
     @classmethod
@@ -338,6 +401,12 @@ class GateReviewEvent:
             ),
             audit_sheets_verified=(
                 bool(data["audit_sheets_verified"]) if data.get("audit_sheets_verified") is not None else None
+            ),
+            actors_locked=(
+                bool(data["actors_locked"]) if data.get("actors_locked") is not None else None
+            ),
+            storyboard_ready=(
+                bool(data["storyboard_ready"]) if data.get("storyboard_ready") is not None else None
             ),
             projected_cost_cny=(
                 float(data["projected_cost_cny"]) if data.get("projected_cost_cny") is not None else None
@@ -527,10 +596,20 @@ def evaluate_gate_transition(
         event.audit_sheets_verified if event.audit_sheets_verified is not None else state.audit_sheets_verified
     )
 
+    if event.stage == "stage_2_casting" and event.actors_locked is False:
+        raise ShortDramaFeishuError(
+            "SHORT_DRAMA_ACTORS_REQUIRED",
+            "Link and lock cast actors (选用演员) before approving stage_2_casting",
+        )
     if event.stage == "stage_3_scale" and not scale_locked:
         raise ShortDramaFeishuError(
             "SHORT_DRAMA_SCALE_LINEUP_REQUIRED",
             "Lock the ensemble height + product scale lineup sheet before unlocking stage_4_storyboard",
+        )
+    if event.stage == "stage_4_storyboard" and event.storyboard_ready is False:
+        raise ShortDramaFeishuError(
+            "SHORT_DRAMA_STORYBOARD_REQUIRED",
+            "Attach the 8-field director storyboard HTML (审片档案HTML) before approving stage_4_storyboard",
         )
     if event.stage == "stage_5_video":
         if not state.billing_authorized:
