@@ -164,7 +164,7 @@ class GateRoundTrip(unittest.TestCase):
         self.rid = 'recSyntheticLinked'
         self.remote.rows[self.rid] = {
             'fields': {
-                '任务编号': {'type': 1, 'value': [{'type': 'text', 'text': 'SD-20261212-002'}]},
+                '任务编号': [{'number': 'SD-20261212-002', 'sequence': '2'}],
                 'SKU编号': {'link_record_ids': ['recSku02']},
                 '审核阶段': '第 1 关：定剧本',
                 '审核结论': '待审核',

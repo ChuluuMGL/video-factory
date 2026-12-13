@@ -110,6 +110,8 @@ def _link_or_text(value, *, resolve_record=None):
     if isinstance(value, dict):
         if 'value' in value and value['value'] is not None:
             return _link_or_text(value['value'], resolve_record=resolve_record)
+        if isinstance(value.get('number'), str) and value['number'].strip():
+            return value['number'].strip()
         if isinstance(value.get('text_arr'), list) and value['text_arr']:
             return str(value['text_arr'][0]).strip()
         if isinstance(value.get('text'), str) and value['text'].strip():
