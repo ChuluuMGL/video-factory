@@ -50,7 +50,7 @@ _ALLOWED_DEEPSEEK_MODELS = frozenset({
 })
 _GEMINI_MODEL_RE = re.compile(r"^gemini-[a-z0-9][a-z0-9.-]{1,48}$")
 _MAX_SCRIPT_CHARS = 12000
-_MAX_RESPONSE_BYTES = 256 * 1024
+_MAX_RESPONSE_BYTES = 512 * 1024
 
 _CRAFT_SYSTEM_PROMPT = (
     "You are an experienced commercial short-drama screenwriter and visual director. "
@@ -177,15 +177,17 @@ def plan_short_drama_script(request: Mapping[str, Any]) -> dict[str, Any]:
 def call_deepseek(plan: Mapping[str, Any], api_key: str) -> tuple[str, str]:
     if not api_key or any(c.isspace() for c in api_key):
         raise RuntimeFault("SCRIPT_PROVIDER_KEY_REQUIRED")
-    body = {
+    body: dict[str, Any] = {
         "model": plan["model"],
         "stream": False,
-        "max_tokens": 3000,
+        "max_tokens": 4096,
         "messages": [
             {"role": "system", "content": plan["system_prompt"]},
             {"role": "user", "content": canonical(plan["user_payload"])},
         ],
     }
+    if plan["model"] in ("deepseek-v4-pro", "deepseek-flash"):
+        body["thinking"] = {"type": "disabled"}
     req = Request(
         f"https://{DEEPSEEK_HOST}/chat/completions",
         data=canonical(body).encode("utf-8"),
