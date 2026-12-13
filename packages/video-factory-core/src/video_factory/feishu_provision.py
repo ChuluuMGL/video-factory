@@ -210,9 +210,15 @@ class Provisioner:
             from .short_drama_native import verify_table, TASK_NAMES
             tables = {}
             for table in spec['tables']:
-                table_id = step(table['table_key'], lambda _, t=table: client.create_table(
-                    base, t['table_name'], t['fields']))['table_id']
-                ids = verify_table(client, base, table_id, table)
+                table_fields = copy.deepcopy(table['fields'])
+                if table['table_key'] == 'short_drama_tasks' and 'brand_sku_assets' in tables:
+                    for fld in table_fields:
+                        if fld.get('field_name') == 'SKU编号' and fld.get('type') == 1:
+                            fld['type'] = 18
+                            fld['property'] = {'table_id': tables['brand_sku_assets'], 'multiple': False}
+                table_id = step(table['table_key'], lambda _, t=table, f=table_fields: client.create_table(
+                    base, t['table_name'], f))['table_id']
+                ids = verify_table(client, base, table_id, {**table, 'fields': table_fields})
                 tables[table['table_key']] = table_id
                 if table['table_key'] == 'short_drama_tasks':
                     binding = binding_for(draft, base, table_id, {k: ids[v] for k, v in TASK_NAMES.items()})

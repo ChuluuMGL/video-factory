@@ -9,34 +9,53 @@ from .feishu_client import resource
 from .runtime_store import RuntimeFault, fingerprint, identifier
 from .short_drama_feishu import (
     DECISION_APPROVED, DECISION_PENDING, DECISION_REJECTED, DECISION_STALE,
-    STAGE_IDS, GateReviewEvent, ShortDramaFeishuError, ShortDramaTaskState,
+    STAGE_IDS, STAGE_LABELS, GateReviewEvent, ShortDramaFeishuError, ShortDramaTaskState,
     build_feishu_writeback_patch, evaluate_gate_transition, export_feishu_bitable_schema,
 )
 
 TASK_NAMES = {'task': '任务编号', 'sku_id': 'SKU编号', 'script': '剧本与镜头摘要', 'source_revision': '当前审核版本'}
+OPTIONAL_INPUT_NAMES = {'brief': '创意Brief', 'script_model': '脚本模型'}
 NAMES = {**TASK_NAMES, 'stage': '审核阶段', 'status': '审核结论', 'feedback': '审核意见',
          'fingerprint': '复审指纹', 'bundle': '审片档案HTML', 'media': '原生音视频附件'}
 REVIEW = ('stage', 'status', 'source_revision', 'fingerprint', 'feedback')
 CONTENT = ('script', 'bundle', 'media')
 
+# Feishu Bitable compatible field type sets for upgraded tables:
+# - 任务编号: native Auto Number (1005) or legacy Text (1)
+# - SKU编号: Single Link (18), Duplex Link (21), or legacy Text (1)
+_COMPATIBLE_TYPES = {
+    '任务编号': (1, 1005),
+    'SKU编号': (1, 18, 21),
+}
+
 
 def verify_table(client, base, table, spec):
     fields = client.fields(base, table)
     ids = {}
+    optional_names = set(OPTIONAL_INPUT_NAMES.values())
+    allowed_primary_names = {spec['primary_key'], '任务编号', '创意Brief'}
+    has_primary = False
     for wanted in spec['fields']:
         name = wanted['field_name']
         matches = [f for f in fields if f.get('field_name') == name]
-        if len(matches) != 1 or matches[0].get('type') != wanted['type']:
+        if not matches and name in optional_names:
+            continue
+        allowed_types = _COMPATIBLE_TYPES.get(name, (wanted['type'],))
+        if len(matches) != 1 or matches[0].get('type') not in allowed_types:
             raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
         field = matches[0]
-        if field.get('is_primary') is False and name == spec['primary_key']:
-            raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
+        if field.get('is_primary') is True:
+            if name not in allowed_primary_names:
+                raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
+            has_primary = True
         if wanted['type'] == 3:
             options = [x['name'] for x in wanted['property']['options']]
             actual = [x.get('name') for x in field.get('property', {}).get('options', [])]
             if sorted(actual) != sorted(options):
                 raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
         ids[name] = resource(field.get('field_id'), 'fld')
+    if any(f.get('is_primary') is True for f in fields) and not has_primary:
+        raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
     if len(set(ids.values())) != len(ids):
         raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
     return ids
@@ -68,12 +87,73 @@ def row_key(project, rid):
     return 'short-drama:row:' + identifier(project) + ':' + resource(rid, 'rec')
 
 
-def snapshot(fields):
+def _link_or_text(value, *, resolve_record=None):
+    """Extract canonical identifier text from Feishu text, auto-number, or link cells."""
+    if value is None or value == '' or value == []:
+        return ''
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        if isinstance(value.get('text_arr'), list) and value['text_arr']:
+            return str(value['text_arr'][0]).strip()
+        if isinstance(value.get('text'), str) and value['text'].strip():
+            return value['text'].strip()
+        for key in ('link_record_ids', 'record_ids'):
+            ids = value.get(key)
+            if isinstance(ids, list) and ids:
+                rec_id = str(ids[0]).strip()
+                if resolve_record and rec_id:
+                    resolved = resolve_record(rec_id)
+                    if resolved:
+                        return resolved
+                return rec_id
+        raise RuntimeFault('FEISHU_TEXT_FIELD_REQUIRED')
+    if isinstance(value, list):
+        if all(isinstance(v, dict) and v.get('type') == 'text' and isinstance(v.get('text'), str) for v in value):
+            return ''.join(v['text'] for v in value).strip()
+        if len(value) == 1 and isinstance(value[0], dict):
+            return _link_or_text(value[0], resolve_record=resolve_record)
+        parts = []
+        for item in value:
+            if isinstance(item, dict):
+                parts.append(_link_or_text(item, resolve_record=resolve_record))
+            elif isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            else:
+                raise RuntimeFault('FEISHU_TEXT_FIELD_REQUIRED')
+        return ','.join(p for p in parts if p)
+    raise RuntimeFault('FEISHU_TEXT_FIELD_REQUIRED')
+
+
+def _sku_resolver(client, base, sku_table_id):
+    if not client or not base or not sku_table_id:
+        return None
+    cache = {}
+    def resolve(rec_id):
+        if rec_id in cache:
+            return cache[rec_id]
+        try:
+            fields = client.record(base, sku_table_id, rec_id).get('fields', {})
+            val = _link_or_text(fields.get('SKU编号'))
+        except Exception:
+            val = ''
+        cache[rec_id] = val
+        return val
+    return resolve
+
+
+def snapshot(fields, *, resolve_sku=None):
     values = {}
     for key in (*TASK_NAMES, *REVIEW):
         value = fields.get(NAMES[key])
-        read = select_text if key in ('stage', 'status') else plain_text
-        values[key] = read(value) if value else ''
+        if key in ('stage', 'status'):
+            values[key] = select_text(value) if value else ''
+        elif key == 'sku_id':
+            values[key] = _link_or_text(value, resolve_record=resolve_sku) if value else ''
+        elif key == 'task':
+            values[key] = _link_or_text(value) if value else ''
+        else:
+            values[key] = plain_text(value) if value else ''
     # Attachment download URLs can expire; bind reviews to immutable file tokens.
     for key in ('media', 'bundle'):
         values[key] = [item['file_token'] for item in fields.get(NAMES[key]) or []]
@@ -92,6 +172,9 @@ def consume(store, project, config, binding, header, operator, actions, client):
     live, _ = task_schema(client, binding)
     if live != config['fields']:
         raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
+    with store.connect() as db:
+        sd_tables = meta(db, 'short-drama:tables:' + project) or {}
+    resolve_sku = _sku_resolver(client, base, sd_tables.get('brand_sku_assets'))
     for action in actions:
         if action.get('action') not in ('record_added', 'record_edited'):
             continue
@@ -111,10 +194,20 @@ def consume(store, project, config, binding, header, operator, actions, client):
             continue
         if operator not in set(binding['submitters']) | set(binding['reviewers']):
             raise RuntimeFault('FEISHU_TENANT_OR_ROLE_DENIED')
-        row = snapshot(client.record(base, table, rid)['fields'])
+        row = snapshot(client.record(base, table, rid)['fields'], resolve_sku=resolve_sku)
         content = fingerprint([row[k] for k in CONTENT])
         if not old:
-            if operator not in binding['submitters'] or any(row[k] for k in REVIEW if k != 'feedback'):
+            # Feishu Bitable UI may pre-populate default single-select values
+            # (stage 1 / pending) when a submitter adds a new row. Allow empty
+            # or default initial stage/status while still rejecting any forged
+            # approval, rejection, skip-ahead stage, revision, or fingerprint.
+            initial_stage_ok = row['stage'] in ('', STAGE_LABELS[STAGE_IDS[0]])
+            initial_status_ok = row['status'] in ('', DECISION_PENDING)
+            if (operator not in binding['submitters']
+                    or not initial_stage_ok
+                    or not initial_status_ok
+                    or row['source_revision']
+                    or row['fingerprint']):
                 raise RuntimeFault('SHORT_DRAMA_NEW_ROW_REQUIRES_SUBMITTER')
             if not row['task'] or not row['sku_id']:
                 continue  # Grid entry can arrive one cell at a time.
@@ -184,6 +277,7 @@ def flush_gate(store, project, native, config, authorization):
         authorization(db)
         if native.results.context(db, project) != config['context'] or meta(db, 'native:config:'+project) != config:
             raise RuntimeFault('FEISHU_REVIEW_BINDING_CHANGED')
+        sd_tables = meta(db, 'short-drama:tables:' + project) or {}
         rows = db.execute("SELECT key,value FROM meta WHERE substr(key,1,?)=? ORDER BY key",
                           (len(prefix), prefix)).fetchall()
     needs_reconciliation = False
@@ -196,10 +290,11 @@ def flush_gate(store, project, native, config, authorization):
         context = config['context']
         client = native.client(context)
         dest = (context['target']['base_token'], context['target']['table_id'], key[len(prefix):])
+        resolve_sku = _sku_resolver(client, dest[0], sd_tables.get('brand_sku_assets'))
         patch = pending['patch']
         before = pending['before']
         def matches(fields):
-            view = snapshot(fields)
+            view = snapshot(fields, resolve_sku=resolve_sku)
             for k in view:
                 if view[k] != patch.get(NAMES[k], before[k]):
                     return False
@@ -209,7 +304,7 @@ def flush_gate(store, project, native, config, authorization):
             raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
         fields = client.record(*dest)['fields']
         if not matches(fields):
-            if snapshot(fields) != before or pending['status'] != 'pending':
+            if snapshot(fields, resolve_sku=resolve_sku) != before or pending['status'] != 'pending':
                 needs_reconciliation = True
                 continue
             with store.connect() as db:
