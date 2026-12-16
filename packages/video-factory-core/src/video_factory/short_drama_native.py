@@ -304,8 +304,12 @@ def consume(store, project, config, binding, header, operator, actions, client):
                 # can be expressed as a new change. Never grant prerequisites.
                 if event.action not in ('approve', 'reject'):
                     raise RuntimeFault(err.code) from None
-                patch = build_feishu_writeback_patch(state)
+                patch = build_feishu_writeback_patch(state, include_feedback=False)
                 results.append({'denied': err.code})
+            else:
+                # Never overwrite employee-owned `审核意见` when flushing a gate transition;
+                # reviewers naturally click `退回修改` first and type feedback seconds later.
+                patch.pop('审核意见', None)
         with store.connect() as db:
             if meta(db, seen):
                 continue
@@ -345,15 +349,20 @@ def flush_gate(store, project, native, config, authorization):
         def matches(fields):
             view = snapshot(fields, resolve_sku=resolve_sku)
             for k in view:
+                if k == 'feedback' and NAMES['feedback'] not in patch:
+                    continue
                 if view[k] != patch.get(NAMES[k], before[k]):
                     return False
             return all(_number_matches(fields.get(k), patch[k]) for k in ('累计折算费用(元)', '费用上限(元)') if k in patch)
+        def before_matches(fields):
+            view = snapshot(fields, resolve_sku=resolve_sku)
+            return all(view[k] == before[k] for k in view if k != 'feedback')
         live, _ = task_schema(client, context['target'])
         if live != config['fields']:
             raise RuntimeFault('FEISHU_NATIVE_SCHEMA_CHANGED')
         fields = client.record(*dest)['fields']
         if not matches(fields):
-            if snapshot(fields, resolve_sku=resolve_sku) != before or pending['status'] != 'pending':
+            if not before_matches(fields) or pending['status'] != 'pending':
                 needs_reconciliation = True
                 continue
             with store.connect() as db:
@@ -364,13 +373,18 @@ def flush_gate(store, project, native, config, authorization):
                 pending['status'] = 'in_flight'
                 save(db, key, row)
             client.update_record(*dest, patch)
-            if not matches(client.record(*dest)['fields']):
+            fields = client.record(*dest)['fields']
+            if not matches(fields):
                 return {'status': 'reconciliation_required', 'automatic_resubmit': False}
+        live_snap = snapshot(fields, resolve_sku=resolve_sku)
         with store.connect() as db:
             authorization(db)
             if meta(db, key) != row or meta(db, 'native:config:'+project) != config:
                 raise RuntimeFault('FEISHU_REVIEW_BINDING_CHANGED')
-            row['last_remote'] = {k: patch.get(NAMES[k], v) for k, v in before.items()}
+            row['last_remote'] = {
+                k: live_snap['feedback'] if (k == 'feedback' and NAMES['feedback'] not in patch) else patch.get(NAMES[k], v)
+                for k, v in before.items()
+            }
             row['after_ms'] = max(row['after_ms'], time.time_ns() // 1_000_000)
             row['pending'] = None
             save(db, key, row)

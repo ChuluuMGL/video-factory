@@ -206,6 +206,18 @@ class GateRoundTrip(unittest.TestCase):
         }
         self.assertEqual(self.event('record_added', 'ou_owner')['status'], 'denied')
 
+    def test_reject_then_feedback_edit_never_deadlocks_flush_gate(self):
+        self.configure()
+        self.fields['审核意见'] = 'Initial draft ready.'
+        self.event('record_edited', 'ou_owner', 'status', '退回修改')
+        # Simulate employee clicking `退回修改` first and appending feedback seconds later
+        # before flush_gate runs; flush_gate must not stall or overwrite the employee's comment.
+        self.fields['审核意见'] = 'Initial draft ready. Please refine shot C05 scale.'
+        self.assertEqual(self.commit()['status'], 'synced')
+        self.assertEqual(self.fields['审核结论'], '退回修改')
+        self.assertEqual(self.fields['当前审核版本'], 'r2')
+        self.assertEqual(self.fields['审核意见'], 'Initial draft ready. Please refine shot C05 scale.')
+
 
 class HostTools(unittest.TestCase):
     def test_music_plan_authority_override_and_unknown_result(self):
